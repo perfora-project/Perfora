@@ -24,6 +24,8 @@ from perfora.errors import PerforaError
 from perfora.pipeline.context import PipelineContext
 from perfora.pipeline.overrides import Overrides
 from perfora.pipeline.progress import NullProgressReporter, ProgressReporter
+from perfora.sources.image_source import ImageSource
+from perfora.sources.video_source import VideoSource
 
 if TYPE_CHECKING:
     from perfora.model.document import ReviewItem, RollDocument
@@ -58,7 +60,8 @@ class Session:
     config : Config or None, optional
         Pipeline thresholds.
     overrides : Overrides or None, optional
-        Pre-seeded user corrections.
+        Pre-seeded user corrections. Image and video settings take effect
+        before the source produces its first image.
     progress : ProgressReporter or None, optional
         Progress / cancellation sink (defaults to a no-op reporter).
     """
@@ -84,15 +87,26 @@ class Session:
         if len(set(names)) != len(names):
             raise PerforaError(f"stage names must be unique, got {names}")
         self._index = {name: i for i, name in enumerate(names)}
-        self.ctx = PipelineContext(
-            image=source.to_roll_image(),
-            config=self.config,
-            overrides=overrides or Overrides(),
-        )
+        self.ctx = self._new_context(overrides or Overrides())
         self.cursor = 0
         self._results: list[StageResult] = []
 
     # -- helpers ----------------------------------------------------------- #
+    def _new_context(self, overrides: Overrides) -> PipelineContext:
+        source = self.source
+        # A UI can keep moving corners in its own list between edits.
+        if isinstance(source, ImageSource) and overrides.page_corners_px is not None:
+            overrides = dataclasses.replace(
+                overrides, page_corners_px=list(overrides.page_corners_px)
+            )
+        if isinstance(source, (ImageSource, VideoSource)) and any(
+            getattr(overrides, key) is not None for key in source.consumes
+        ):
+            source = source._with_overrides(overrides)
+        return PipelineContext(
+            image=source.to_roll_image(), config=self.config, overrides=overrides
+        )
+
     def _stage_index(self, name: str) -> int:
         if name not in self._index:
             raise PerforaError(
@@ -162,18 +176,35 @@ class Session:
     def apply_override(self, **changes: Any) -> None:
         """Record overrides and invalidate from the earliest affected stage.
 
-        Each key must be a field of
-        :class:`~perfora.pipeline.overrides.Overrides`. The earliest stage that
-        declares it ``consumes`` one of the changed keys is invalidated (and the
-        cursor moves back to it); if no stage consumes a key it is simply
-        recorded.
+        Each key must be a field of :class:`~perfora.pipeline.overrides.Overrides`.
+        Changing ``page_corners_px`` or ``orientation`` for an image, or ``roi_px``
+        or ``travel`` for a video, decodes the original source again and resets
+        the cursor to zero. Pass ``None`` to restore the source's own setting.
+        If decoding fails, the previous session state remains available.
+
+        Other changes invalidate the first stage that consumes them and all
+        later stages. Unused keys are simply recorded.
         """
         valid = {f.name for f in dataclasses.fields(Overrides)}
-        for key, value in changes.items():
+        for key in changes:
             if key not in valid:
                 raise PerforaError(
                     f"unknown override {key!r}; valid keys: {sorted(valid)}"
                 )
+
+        if isinstance(self.source, (ImageSource, VideoSource)):
+            for key in self.source.consumes:
+                if key in changes and changes[key] == getattr(self.ctx.overrides, key):
+                    del changes[key]
+            if changes.keys() & self.source.consumes:
+                # Decode before discarding any results, even for a mixed edit.
+                updated = dataclasses.replace(self.ctx.overrides, **changes)
+                self.ctx = self._new_context(updated)
+                self.cursor = 0
+                self._results.clear()
+                return
+
+        for key, value in changes.items():
             setattr(self.ctx.overrides, key, value)
 
         changed = set(changes)

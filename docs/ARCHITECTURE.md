@@ -338,14 +338,13 @@ class Source(Protocol):
     def to_roll_image(self) -> RollImage: ...
 ```
 
-- **`ImageSource(path | ndarray, *, dpi=None, physical_width_mm=None)`** —
-  detect the page quadrilateral, perspective-correct it, crop, orient so `u` is
-  the long axis, and build `Calibration` from `dpi`/`physical_width_mm`. See
-  `ALGORITHMS.md §1`.
-- **`VideoSource(path, *, roi=None, travel="auto")`** — reconstruct a single flat
-  strip from the moving roll via slit-scan, then run the *same* deskew/crop as
-  `ImageSource` on the result. See `ALGORITHMS.md §5`. Because piano rolls are
-  highly periodic, this must **not** use feature-based panorama stitching.
+- **`ImageSource`** isolates and straightens the roll, or warps the four
+  `page_corners_px` supplied in original scan pixels. It applies `orientation`
+  before calibrating the result. See `ALGORITHMS.md §1`.
+- **`VideoSource`** crops each frame to `roi` when given, reconstructs a flat
+  strip via slit-scan and uses `travel` to set the row order. See
+  `ALGORITHMS.md §6`. The repeated hole pattern rules out feature-based
+  panorama stitching.
 
 Both return a `RollImage`, so the pipeline is identical from there on.
 
@@ -589,13 +588,18 @@ class Overrides:
     resolved_reviews: set[tuple[str, int]] = field(default_factory=set)   # (ref_kind, ref_id)
 ```
 
-`NoteEdit` / `TextEdit` are small tagged records (add / remove / move a note; fix
-OCR `text`, add / remove a box, reassign `scope`, set `kind`). Each stage reads
-the overrides that concern it: `ImageSource` uses `page_corners_px` instead of
-auto-detecting corners; `LaneFinding` treats `lane_pitch_mm` as fixed (or a strong
-prior) and skips/narrows the search; `NoteAssembly` applies `note_edits`; the text
-stage applies `text_edits`. Overrides live in the context, so they serialize with
-the session and round-trip.
+`Session` applies `page_corners_px` and `orientation` to an `ImageSource`, or
+`roi_px` (the `roi` argument) and `travel` to a `VideoSource`, before decoding.
+It keeps the original source so that clearing a field with `None` restores the
+constructor setting. Custom sources still implement just `to_roll_image()`.
+
+Each stage reads its own overrides. Lane finding can use a supplied
+`lane_pitch_mm`. Note assembly applies `note_edits` to add, remove or move notes.
+The text stage applies `text_edits` to correct OCR, add or remove boxes, or
+change a region's scope or kind.
+
+A snapshot stores the overrides. Restoring it with the same source rebuilds
+the image before replaying stages up to the saved cursor.
 
 ### 12.3 Previews — render-agnostic
 
@@ -656,6 +660,11 @@ The long stages — video reconstruction (per frame) and OCR (per box) — repor
 progress and poll `cancelled()`, so a UI can show a bar and stop a run cleanly.
 
 ### 12.6 Re-run semantics
+
+A change to a setting consumed by the source rebuilds the image from the
+original input. If decoding succeeds, the session starts with a fresh context
+and cursor zero. If it fails, the previous image, overrides and results remain
+available. Reapplying the same source setting reuses the image.
 
 Stages are linearly ordered, so editing the output of stage *K* invalidates *K+1 …
 end*. `apply_override` / `invalidate_from` reset the cursor and clear downstream

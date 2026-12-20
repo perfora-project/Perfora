@@ -1,12 +1,6 @@
-"""User corrections that stages honour — the place a UI "comes in".
+"""User corrections applied during source decoding and individual stages.
 
-Every stage reads the :class:`Overrides` fields that concern it *before*
-computing: :class:`~perfora.sources.image_source.ImageSource` uses
-``page_corners_px`` instead of auto-detecting corners; lane finding treats
-``lane_pitch_mm`` as fixed (or a strong prior); note assembly applies
-``note_edits``; the text stage applies ``text_edits``. Overrides live in the
-context, so they serialize with the session and round-trip (see
-:meth:`to_dict` / :meth:`from_dict`).
+Overrides live in the pipeline context and round-trip with a session snapshot.
 """
 
 from __future__ import annotations
@@ -71,11 +65,18 @@ class TextEdit:
 
 @dataclass(slots=True)
 class Overrides:
-    """All the user-supplied corrections a session may carry."""
+    """All the user-supplied corrections a session may carry.
+
+    For a scan, ``page_corners_px`` gives four ``(x, y)`` points in original
+    pixels. ``orientation`` selects ``"auto"``, ``"as_is"`` or ``"rot90"``
+    (90° clockwise). For video, ``roi_px`` gives ``(x, y, width, height)`` in
+    frame pixels and ``travel`` selects ``"auto"``, ``"up"`` or ``"down"``.
+    A value of ``None`` keeps the corresponding source constructor setting.
+    """
 
     # geometry / source
     page_corners_px: list[tuple[float, float]] | None = None
-    orientation: str | None = None  # "auto" | "as_is" | "rot90" | ...
+    orientation: str | None = None  # "auto" | "as_is" | "rot90"
     binarization_mode: str | None = None  # "bright_holes"|"dark_holes"|"adaptive"
     # lanes — skip or seed auto-detection
     lane_pitch_mm: float | None = None
@@ -83,7 +84,7 @@ class Overrides:
     n_lanes: int | None = None
     # video
     roi_px: tuple[int, int, int, int] | None = None
-    travel: str | None = None  # "auto" | "up" | "down" | ...
+    travel: str | None = None  # "auto" | "up" | "down"
     # content edits (applied after the relevant stage)
     note_edits: list[NoteEdit] = field(default_factory=list)
     text_edits: list[TextEdit] = field(default_factory=list)

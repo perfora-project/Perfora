@@ -517,16 +517,26 @@ assert len(doc.notes) == 34          # its ground truth is known exactly
 
 ### Driving the pipeline stage by stage
 
-Every stage can be previewed and its key decisions overridden, through a
-`Session`. This is the surface a correction UI would build on:
+A `Session` lets you preview each stage and correct its inputs. For a scan,
+`s.apply_override(orientation="rot90")` rotates the original scan 90° clockwise.
+You can also set `page_corners_px` to four `(x, y)` points in the original scan.
+For video, use `roi_px=(x, y, width, height)` in frame pixels and `travel`
+(`"up"`, `"down"` or `"auto"`).
+
+Changing a source setting reads the input again and clears the stage results.
+Call `s.run_all()` to recompute them. Pass `None` to go back to the setting on the
+original source. A session snapshot keeps these corrections, so restoring it
+with the same source applies them before the first stage runs.
+
+Later corrections can reuse the decoded image. This example sets the lane
+pitch in millimetres and keeps the holes detected in the first run.
 
 ```python
-from perfora import Session
+from perfora import ImageSource, Session
 
-s = Session(perfora.ImageSource("my_roll.tif", dpi=600))
+s = Session(ImageSource("my_roll.tif", dpi=600))
 s.run_all()
 
-# Disagree with the measured pitch? Force it and re-run only what changed.
 s.apply_override(lane_pitch_mm=3.0)
 s.rerun_from("lanes")          # recomputes lanes -> notes -> text, not the decode
 doc = s.ctx.to_document()

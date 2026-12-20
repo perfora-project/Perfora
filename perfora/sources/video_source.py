@@ -11,8 +11,9 @@ measured travel, so variable feed speed does not distort the ``u`` scale.
 from __future__ import annotations
 
 import os
+from copy import copy
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import cv2
 import numpy as np
@@ -27,6 +28,7 @@ from perfora.sources.base import RollImage
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from perfora.pipeline.overrides import Overrides
     from perfora.pipeline.progress import ProgressReporter
 
 __all__ = ["VideoSource", "reconstruct"]
@@ -145,6 +147,8 @@ class VideoSource:
         Receives per-frame progress and is polled for cooperative cancellation.
     """
 
+    consumes: ClassVar[tuple[str, ...]] = ("roi_px", "travel")
+
     def __init__(
         self,
         src: str | os.PathLike[str] | list[NDArray[Any]] | NDArray[Any],
@@ -163,6 +167,15 @@ class VideoSource:
         self._physical_width_mm = physical_width_mm
         self._config = config if config is not None else Config()
         self._progress = progress
+
+    def _with_overrides(self, overrides: Overrides) -> VideoSource:
+        """Share the frames and reporter, keeping the original source settings."""
+        source = copy(self)
+        if overrides.roi_px is not None:
+            source._roi = overrides.roi_px
+        if overrides.travel is not None:
+            source._travel = overrides.travel
+        return source
 
     def _load_frames(self) -> list[NDArray[Any]]:
         if isinstance(self._src, (str, os.PathLike)):

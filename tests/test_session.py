@@ -205,6 +205,17 @@ def test_apply_override_unknown_key_raises() -> None:
         raise AssertionError("expected PerforaError for unknown override key")
 
 
+def test_source_overrides_keep_custom_source_protocol() -> None:
+    session, counts = make_session()
+    before = session.run_all()
+    image = session.ctx.image
+    session.apply_override(orientation="rot90", travel="down")
+    assert session.ctx.overrides.orientation == "rot90"
+    assert session.ctx.image is image
+    assert session.run_all() == before
+    assert counts == {"lanes": 1, "notes": 1, "text": 1}
+
+
 def test_step_past_end_raises() -> None:
     session, _ = make_session()
     session.run_all()

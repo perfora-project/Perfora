@@ -7,6 +7,13 @@ pre-1.0, the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Fixed
+
+- `Session` now honours `page_corners_px` and `orientation` for scans and
+  `roi_px` and `travel` for videos, including when restoring a snapshot.
+  Changing one of these settings mid-run rebuilds the image and clears the
+  old stage results.
+
 ### Changed
 
 - **`CLAUDE.md` is now `AGENTS.md`.** The project contract is tool-agnostic, so

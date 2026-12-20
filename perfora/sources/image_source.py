@@ -13,9 +13,10 @@ by:
 from __future__ import annotations
 
 import os
+from copy import copy
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import cv2
 import numpy as np
@@ -34,6 +35,9 @@ from perfora.utils.imaging import (
     largest_filled_region,
     order_corners,
 )
+
+if TYPE_CHECKING:
+    from perfora.pipeline.overrides import Overrides
 
 __all__ = ["ImageSource"]
 
@@ -110,6 +114,7 @@ class ImageSource:
         Pipeline configuration.  Defaults to ``Config()``.
     """
 
+    consumes: ClassVar[tuple[str, ...]] = ("page_corners_px", "orientation")
     _src: str | os.PathLike[str] | NDArray[Any]
     _dpi: float | None
     _physical_width_mm: float | None
@@ -133,6 +138,15 @@ class ImageSource:
         self._page_corners_px = page_corners_px
         self._orientation = orientation
         self._config = config if config is not None else Config()
+
+    def _with_overrides(self, overrides: Overrides) -> ImageSource:
+        """Apply session settings without changing the original scan or defaults."""
+        source = copy(self)
+        if overrides.page_corners_px is not None:
+            source._page_corners_px = overrides.page_corners_px
+        if overrides.orientation is not None:
+            source._orientation = overrides.orientation
+        return source
 
     # ------------------------------------------------------------------ #
     # Public interface (satisfies the Source protocol)
