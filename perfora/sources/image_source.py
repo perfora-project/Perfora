@@ -48,7 +48,7 @@ def _segment_deskew_crop(
     whole frame) so the caller can fall back to the page-quad path.
     """
     bg = background_color(color)
-    region = largest_filled_region(foreground_mask(color, bg))
+    region = largest_filled_region(foreground_mask(color, bg, follow_shading=True))
     area_frac = float(region.mean())
     if area_frac < cfg.min_roll_area_frac or area_frac > 0.999:
         return None

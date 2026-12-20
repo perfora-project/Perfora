@@ -67,10 +67,10 @@ proportions are still correct; the absolute millimetre scale isn't.
 | Field | Meaning |
 |---|---|
 | `pitch_mm` | Centre-to-centre distance between neighbouring lanes. Everything downstream depends on this one. |
-| `v0_mm` | Where lane 0 sits across the roll. |
-| `n_lanes` | How many lanes the grid has (silent lanes included). |
+| `v0_mm` | Centre of lane 0 across the roll in mm at `u = 0`. A session's `lane_v0_mm` fixes this position even if the lane is silent. |
+| `n_lanes` | Number of lanes in the grid. An automatic count ends at the last used lane. |
 | `confidence` | How well the grid fits the holes that were found. |
-| `method` | How it was obtained: `comb-fit` (measured from the holes) or `fixed-count` (you supplied `--lanes N`, treated as ground truth). |
+| `method` | How the grid was found, e.g. `comb-fit` for measured spacing, `fixed-count` for a known count or `override` for a supplied pitch. |
 
 This roll was measured at 2.9974 mm and was generated at exactly 3.0 mm. A pitch
 that comes out exactly double or half what you expect is the classic failure
@@ -92,10 +92,15 @@ mode; fix it by passing the true lane count with `--lanes N`.
 | Field | Meaning |
 |---|---|
 | `lane` | Which lane, counting from 0 across the roll. |
-| `v_center_mm` | Position **across** the roll. |
+| `v_center_mm` | Centre of the note's lane **across** the roll, in the straightened lane grid. |
 | `u_start_mm`, `u_end_mm` | Where the note begins and ends **along** the roll, measured from the start. |
 | `confidence` | How sure perfora is about this note. |
 | `pitch` | MIDI note number, when a lane→pitch mapping is known. `null` today — mapping lanes to pitches is on the roadmap, and depends on the roll standard. |
+
+On a curved scan the same lane can appear at different positions across the
+image. The note keeps one `v_center_mm` along its length. Text boxes stay in
+the scanned image's coordinates. The lane preview shows where the grid
+falls on the scan.
 
 The note's length is `u_end_mm - u_start_mm` (the Python model exposes it as
 `note.length_mm`). Notes aren't guaranteed to be sorted, so sort by `u_start_mm`

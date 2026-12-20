@@ -47,6 +47,7 @@ perfora/
 
   pipeline/
     context.py           # PipelineContext (intermediate + final results + user overrides)
+    curvature.py         # measured paper edges and scan ↔ lane coordinates
     pipeline.py          # Pipeline orchestrator; default_pipeline()
     session.py           # Session: stepwise run, preview, apply_override, rerun_from, snapshot/restore
     overrides.py         # Overrides + NoteEdit/TextEdit (user corrections; serializable)
@@ -286,6 +287,7 @@ class PipelineContext:
     mask: np.ndarray | None = None          # binarized holes
     holes: list[Hole] = field(default_factory=list)
     lane_model: LaneModel | None = None
+    lane_curve: PaperCurve | None = None  # scan ↔ lane map, recomputed with the grid
     notes: list[NoteEvent] = field(default_factory=list)
     texts: list[TextRegion] = field(default_factory=list)
     review: list[ReviewItem] = field(default_factory=list)
@@ -385,7 +387,8 @@ class TextEngine:
     def __init__(self, detector: TextDetector,
                  recognizers: list[TextRecognizer]): ...
     def run(self, image: RollImage, lane_model: LaneModel,
-            notes: list[NoteEvent], config: Config
+            notes: list[NoteEvent], config: Config, *,
+            to_lane_frame: Callable[[BBox], BBox] | None = None
             ) -> tuple[list[TextRegion], list[ReviewItem]]:
         # detect -> for each box: crop, recognize (route by kind), convert px->mm,
         # classify scope (scope.py), associate if TIMELINE (associate.py),
@@ -577,8 +580,9 @@ class Overrides:
     orientation: str | None = None               # "auto" | "as_is" | "rot90" | ...
     binarization_mode: str | None = None         # force "bright_holes" | "dark_holes" | "adaptive"
     # lanes — skip or seed auto-detection
+    lane_curvature: bool | None = None         # None uses Config, False skips the check
     lane_pitch_mm: float | None = None
-    lane_v0_mm: float | None = None
+    lane_v0_mm: float | None = None            # fixed centre of lane 0 at u = 0, in mm
     n_lanes: int | None = None
     # video
     roi_px: tuple[int, int, int, int] | None = None
@@ -596,6 +600,12 @@ auto-detecting corners; `LaneFinding` treats `lane_pitch_mm` as fixed (or a stro
 prior) and skips/narrows the search; `NoteAssembly` applies `note_edits`; the text
 stage applies `text_edits`. Overrides live in the context, so they serialize with
 the session and round-trip.
+
+When an edge correction is accepted, `LaneFinding` stores the row-wise map in
+the pipeline context. Note assignment and text comparisons use the map in
+the forward direction. Lane and note previews use the inverse, so they
+line up with the original holes. A snapshot stores the override and
+recomputes the map on replay.
 
 ### 12.3 Previews — render-agnostic
 

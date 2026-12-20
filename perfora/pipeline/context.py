@@ -19,6 +19,7 @@ from perfora.pipeline.overrides import Overrides
 
 if TYPE_CHECKING:
     from perfora.model.document import ReviewItem
+    from perfora.pipeline.curvature import PaperCurve
     from perfora.pipeline.stages.holes import Hole
     from perfora.sources.base import RollImage
 
@@ -41,6 +42,7 @@ class PipelineContext:
     texts: list[TextRegion] = field(default_factory=list)
     review: list[ReviewItem] = field(default_factory=list)
     debug: dict[str, object] = field(default_factory=dict)
+    lane_curve: PaperCurve | None = None
 
     def to_document(self) -> RollDocument:
         """Assemble the final :class:`RollDocument` from the current state.

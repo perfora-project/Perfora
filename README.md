@@ -137,7 +137,7 @@ uv run perfora -i ./my-first-roll/sample_roll.png -o ./my-first-roll/out.perfora
 It walks through its five stages and ends with something like:
 
 ```
-[perfora] lanes: done — pitch_mm=2.9974, n_lanes=25, confidence=0.997, method=comb-fit
+[perfora] lanes: done — pitch_mm=2.9974, n_lanes=25, confidence=0.997, method=comb-fit, curvature_corrected=False
 [perfora] notes: done — n_notes=34, lanes_used=25, lanes_unused=0
 ```
 
@@ -178,8 +178,11 @@ my_roll__04_notes.png        assembled notes, coloured by confidence
 my_roll__05_text.png         text regions, labelled by scope
 ```
 
-Open `__03_lanes.png` first. If the vertical lines sit on the columns of holes,
-the lane model is right and the rest will follow.
+Open `__03_lanes.png` first. Check that the lines follow the same columns of
+holes along the whole roll. If the paper bends sideways, perfora can use both
+edges to follow the bend. It checks the proposed grid against holes left out
+of the fit. The preview reports `curvature_corrected=True` when it uses that
+correction. The input image and hole boxes stay where they were.
 
 **Do a whole folder at once.** Pass several inputs and a directory as output:
 
@@ -288,17 +291,22 @@ the pixel-to-mm scale:
 
 Other things that help:
 
-- **Scan on a plain, contrasting background** (a clean sheet works well). perfora
-  isolates the roll by keying on that background, so a roll of any colour, an
-  uneven material or an irregular shape (a narrowing leader at the top, say) is
-  fine. It straightens and crops to the roll automatically, including skew on
-  very long rolls.
+- **Scan on a plain, contrasting background** (a clean sheet works well).
+  Leave some background visible around the roll. perfora samples the scan
+  border and uses the full colour difference to find the paper, then straightens
+  and crops the roll, including a narrowing leader. It follows gradual
+  shading into the dimmer side of the sheet. If you use `--physical-width-mm`,
+  check that the input preview includes both edges and no scanner rim. A
+  cropped edge or extra strip of background changes the scale.
 - A perforation is detected as "a spot that looks like the background, inside the
   roll". That works whether the holes show a bright scanner bed or a dark backing
   through them, and the background itself can never be mistaken for a hole.
 - Very large scans are downscaled before processing (longest side capped at
   32000 px). The calibration is adjusted with them, so your millimetres stay
   correct.
+- **For video**, keep the camera still and feed the roll in one direction.
+  perfora measures motion on copies of the frames and reads the strip from
+  the original pixels. If it detects no travel, it reports an error.
 - **If you know the lane count**, pass `--lanes N`. perfora then treats it as
   ground truth: it forces the count and octave-corrects the pitch. See
   [Known lane count](#known-lane-count).
@@ -326,10 +334,11 @@ you're most likely to touch:
 | Option | Default | What it does |
 |--------|---------|--------------|
 | `bridge_gap_mm` | `0.5` | Max gap **along the roll** (mm) between two perforations in a lane that still merges into one note. Lower it (or set `0.0`) if distinct notes get merged; raise it (e.g. `1.5`) for chain-perforated rolls whose notes are dotted columns of holes. |
-| `binarization_mode` | `"auto"` | `auto`, `bright_holes`, `dark_holes`, or `adaptive`. Force the hole polarity if `auto` gets it wrong. |
+| `binarization_mode` | `"auto"` | `auto` uses one threshold. `bright_holes` and `dark_holes` force the polarity. Try `adaptive` for uneven lighting. |
 | `min_note_len_mm` | `1.0` | Notes shorter than this are flagged for review. |
 | `note_conf_min` | `0.5` | Notes below this confidence are flagged for review. |
-| `n_lanes` | `0` | Known number of lanes (keyboard keys). `0` auto-detects. Set it to the real count (or use `--lanes N`) to treat it as ground truth: the count is forced and exactly that many equally-spaced lanes are fit across the roll, octave-correcting the pitch and removing far-edge drift. See [Known lane count](#known-lane-count). |
+| `n_lanes` | `0` | `0` auto-detects the count. A positive count (or `--lanes N`) fixes the grid size. By itself it spans the outermost used lanes. A session can also fix the position of lane 0. See [Known lane count](#known-lane-count). |
+| `lane_curvature` | `True` | Check both paper edges for a bend. Keep the original fit if the edges are unreliable or the correction fails to improve lane alignment. |
 | `lane_tol_frac` | `0.25` | How far (as a fraction of lane pitch) a hole may sit from a lane centre before it's flagged `ambiguous_lane`. |
 | `max_image_px` | `32000` | Longest side a scan is downscaled to before processing (see [Resolution](#resolution-and-hole-detection)). Keep it under 32767 (an OpenCV limit); lower it if you hit memory pressure. |
 | `opening_kernel_px` | `3` | Morphological-opening kernel that **detaches touching perforations**. Increase to `4`–`5` to split adjacent holes that merge into one blob; too large erodes small holes. |
@@ -380,22 +389,36 @@ number is treated as ground truth:
 uv run perfora -i roll.tif -o roll.perfora.json --dpi 600 --lanes 88
 ```
 
-(or `{"n_lanes": 88}` in `--config`). When set, perfora:
+(or `{"n_lanes": 88}` in `--config`). The count alone affects the fit in three ways.
 
-1. **forces the reported lane count** to exactly that number.
-2. **octave-corrects the measured pitch** against the roll width. If the
+1. perfora **sets the reported lane count** to exactly that number.
+2. It **octave-corrects the measured pitch** against the roll width. If the
    detector latched onto twice or half the true spacing, which is the classic
    periodicity failure, the known count snaps it back.
-3. **anchors exactly N equally-spaced lanes between the outermost used lanes**:
-   lane 0 through the leftmost hole, lane N-1 through the rightmost, instead of
-   laying down a locally-measured pitch. Anchoring both ends is what guarantees
-   the grid reaches every hole. Otherwise a tiny pitch error compounds across a
-   wide many-lane roll into a full lane of drift, and the far-side holes get no
-   lane at all.
+3. It **fits N equally spaced lanes between the outermost used lanes**. This
+   limits drift across wide rolls, but assumes both edge lanes have holes.
 
-The spacing still comes from *your* holes (the outermost used lanes set it) and
-the lanes stay equally spaced. Leave it at the default `0` to auto-detect.
-`--lanes` wins over an `n_lanes` in `--config`.
+`--lanes` wins over `n_lanes` in `--config`. Leave the count at `0` to
+auto-detect it.
+
+If you know where lane 0 sits, pass its centre in millimetres from the left edge
+of the straightened roll to a [Session](#driving-the-pipeline-stage-by-stage).
+For example, with lane 0 at 6 mm and a 3 mm pitch, a hole at 15 mm belongs to
+lane 3 even if lanes 0–2 are silent.
+
+```python
+import perfora
+
+s = perfora.Session(perfora.ImageSource("roll.tif", dpi=600))
+s.apply_override(lane_v0_mm=6.0, lane_pitch_mm=3.0, n_lanes=16)
+doc = s.run_all()
+```
+
+Omit `lane_pitch_mm` to measure the spacing. With an explicit origin, the
+automatic count extends from lane 0 through the last used lane. Supply
+`n_lanes` to include silent lanes beyond it. `lane_v0_mm=0.0` puts lane 0 at
+the edge. Use `s.apply_override(lane_v0_mm=None)` to go back to numbering
+from the first used lane.
 
 The full list (binarization, hole, lane, note, video, scope and review
 thresholds) is the `Config` dataclass in
@@ -532,6 +555,16 @@ s.rerun_from("lanes")          # recomputes lanes -> notes -> text, not the deco
 doc = s.ctx.to_document()
 ```
 
+To compare a curved scan with the original fit, run
+`s.apply_override(lane_curvature=False)` followed by `s.run_all()`. The
+session reuses the detected holes. Set the override to `None` to use the
+configured behaviour again. For a batch, pass `{"lane_curvature": false}`
+in the JSON file given to `--config`.
+
+For a new text box, give `TextEdit` its position on the scan in millimetres.
+If the grid follows a bend, perfora accounts for it when linking timeline
+text to notes. The saved box stays where you drew it.
+
 Thresholds live in a single `perfora.config.Config`; pass one to
 `process(..., config=...)` or use `--config file.json` on the command line (see
 [Configuration](#configuration---config)). The full API is documented at
@@ -547,6 +580,16 @@ holes didn't threshold cleanly. Try a better scan, pass the correct `--dpi`, or
 save `--preview-dir` and look at `__01_preprocess.png`. If the holes aren't
 white-on-black there, force the polarity with a config file:
 `{"binarization_mode": "bright_holes"}` (or `"dark_holes"`).
+
+**Holes disappear in the shaded part of the scan.** Try
+`{"binarization_mode": "adaptive"}` in your [config file](#configuration---config).
+This compares each hole with nearby paper and handles both bright and dark
+holes. It works with the default paper-edge check for curvature. Check the
+notes around sharp shadows and writing, which can still look like holes.
+
+In a running session, call `session.apply_override(binarization_mode="adaptive")`
+and then `session.run_all()`. Set the override to `None` to return to the
+configured mode.
 
 **The lane lines drift away from the holes** across the width of the roll. Pass
 the true lane count with `--lanes N`, which anchors the grid at both edges

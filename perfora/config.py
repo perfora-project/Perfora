@@ -39,8 +39,9 @@ class Config:
     max_image_px: int = 32000
 
     # -- Preprocess / binarization (§2) ----------------------------------- #
-    #: Hole polarity: ``"auto"``, ``"bright_holes"``, ``"dark_holes"`` or
-    #: ``"adaptive"``. A perforation is the brightness minority within the roll.
+    #: ``"auto"`` uses one threshold and takes the minority as holes.
+    #: ``"bright_holes"`` and ``"dark_holes"`` force the polarity.
+    #: ``"adaptive"`` compares holes with nearby paper in uneven lighting.
     binarization_mode: str = "auto"
     #: Connected components smaller than this (px) are removed as speckle.
     speckle_min_area_px: int = 9
@@ -63,13 +64,10 @@ class Config:
     hole_split_min_distance_px: int = 4
 
     # -- Lane finding (§4) ------------------------------------------------ #
-    #: Known number of lanes (keyboard keys). ``0`` means auto-detect the count
-    #: from the holes. When set to a positive value it is treated as ground
-    #: truth: the count is forced to exactly this many and that many equally-
-    #: spaced lanes are anchored between the outermost used lanes (lane 0 through
-    #: the leftmost hole, lane N-1 through the rightmost), so the grid spans every
-    #: hole end-to-end instead of a locally-measured pitch drifting off the far
-    #: edge.
+    #: Known number of lanes (keyboard keys). ``0`` auto-detects the count
+    #: through the last used lane. A positive count fixes the grid size.
+    #: By itself it spans the outermost used lanes. A session can also set
+    #: ``lane_v0_mm`` to keep lane 0 fixed even when edge lanes are silent.
     n_lanes: int = 0
     #: Gaussian smoothing (px) of the cross-axis hole-density profile.
     density_sigma_px: float = 1.5
@@ -130,6 +128,11 @@ class Config:
     #: A text box within this distance (mm) of a band boundary is flagged
     #: ``uncertain_scope``.
     scope_edge_mm: float = 2.0
+
+    # -- Lane curvature (§4.4) -------------------------------------------- #
+    #: Try correcting lane positions from the two paper edges. Enabled by
+    #: default. The correction must improve alignment on held-out bands.
+    lane_curvature: bool = True
 
     def to_params(self) -> dict[str, float | int | str | bool]:
         """Return all fields as a flat dict.

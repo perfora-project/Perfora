@@ -17,6 +17,8 @@ from perfora.text.associate import associate
 from perfora.text.scope import classify_scope
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from perfora.config import Config
     from perfora.model.document import LaneModel, NoteEvent, ReviewItem
     from perfora.sources.base import RollImage
@@ -75,8 +77,15 @@ class TextEngine:
         lane_model: LaneModel,
         notes: list[NoteEvent],
         config: Config,
+        *,
+        to_lane_frame: Callable[[BBox], BBox] | None = None,
     ) -> tuple[list[TextRegion], list[ReviewItem]]:
-        """Detect, recognize, scope and associate text; return regions + reviews."""
+        """Detect, recognize, scope and associate text.
+
+        ``to_lane_frame`` maps a detected box in mm to the lane grid for
+        scope and note association. The stored box and OCR crop always
+        refer to the original scan.
+        """
         mm_u = image.calibration.mm_per_px_u
         mm_v = image.calibration.mm_per_px_v
         h_img, w_img = image.gray.shape[:2]
@@ -104,11 +113,12 @@ class TextEngine:
             bbox_mm = BBox(
                 u0=y0 * mm_u, v0=x0 * mm_v, u1=y1 * mm_u, v1=x1 * mm_v
             )
+            lane_box = to_lane_frame(bbox_mm) if to_lane_frame else bbox_mm
             scope, uncertain = classify_scope(
-                bbox_mm, lane_model, roll_len_mm, config
+                lane_box, lane_model, roll_len_mm, config
             )
             associated = (
-                associate(bbox_mm, notes, config)
+                associate(lane_box, notes, config)
                 if scope == TextScope.TIMELINE
                 else ()
             )

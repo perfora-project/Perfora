@@ -49,7 +49,20 @@ def _translation(
     min_corr_response: float,
 ) -> tuple[float, float]:
     """Return ``(du, dv)`` = (travel-row, lateral-col) shift between two frames."""
-    (dx, dy), response = cv2.phaseCorrelate(prev, cur, window)
+    # OpenCV can apply the Hann window in place. Keep the original frames
+    # for optical flow, slit sampling and the next pair of frames.
+    h, w = prev.shape
+    # An odd transform puts the zero-shift peak half a pixel off centre.
+    # Doubling a fast half-size gives an even transform on each axis.
+    rows = 2 * cv2.getOptimalDFTSize((h + 1) // 2)
+    cols = 2 * cv2.getOptimalDFTSize((w + 1) // 2)
+
+    def windowed(frame: NDArray[np.float32]) -> NDArray[np.float32]:
+        buf = np.zeros((rows, cols), dtype=np.float32)
+        np.multiply(frame, window, out=buf[:h, :w])
+        return buf
+
+    (dx, dy), response = cv2.phaseCorrelate(windowed(prev), windowed(cur))
     if response < min_corr_response:
         flow = cv2.calcOpticalFlowFarneback(  # type: ignore[call-overload]
             prev, cur, None, 0.5, 3, 15, 3, 5, 1.2, 0
@@ -79,6 +92,10 @@ def reconstruct(
     progress: ProgressReporter | None = None,
 ) -> NDArray[np.uint8]:
     """Reconstruct a flat strip from a sequence of frames via slit-scan.
+
+    Only phase correlation uses windowed, padded copies. The optical-flow
+    fallback and centre-row sampler read the original greyscale pixels.
+    The input frames are left unchanged.
 
     Raises
     ------
@@ -129,6 +146,9 @@ def reconstruct(
 
 class VideoSource:
     """Reconstruct a :class:`RollImage` from a moving-roll video via slit-scan.
+
+    Frames supplied in memory are left unchanged. If no travel is detected,
+    reconstruction raises ``VideoReconstructionError``.
 
     Parameters
     ----------

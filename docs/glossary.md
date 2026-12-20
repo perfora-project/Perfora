@@ -23,7 +23,9 @@ lane
   One channel across the width of the roll, corresponding to one key (or one
   control function) of the instrument. Lane numbering starts at 0 and increases
   with {term}`v`, i.e. across the roll. A lane with no perforations is silent,
-  but still exists in the {term}`lane model`.
+  but still exists in the {term}`lane model`. By default the first used lane
+  is lane 0. If you know the position of lane 0, set `lane_v0_mm` in a session
+  to keep the numbers of silent lanes at the start of the grid.
 
 lane pitch
   The centre-to-centre distance between neighbouring lanes, in millimetres. Get
@@ -64,11 +66,18 @@ deskew
   edge lines up with the {term}`u` axis. perfora finds the roll against its
   background, straightens it, and crops to it, before anything else happens.
 
+curvature correction
+  Following a sideways bend in the paper so that a note stays in the same
+  {term}`lane` along the roll. perfora checks whether the holes follow both
+  paper edges before applying the correction.
+
 binarization
   Reducing the image to two values — "this is a perforation" and "this is not" —
   as the first step of detection. `binarization_mode` controls whether
   perforations appear bright (a scanner bed showing through) or dark (a dark
-  backing behind the roll); `auto` decides for itself.
+  backing behind the roll). `auto` uses one threshold for the scan. With
+  uneven lighting, try `adaptive` to compare holes with nearby paper. Both
+  modes work out whether the holes are bright or dark.
 
 confidence
   A number from 0 to 1 saying how sure perfora is about a result. Anything below

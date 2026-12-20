@@ -55,14 +55,22 @@ def binarize(
     Notes
     -----
     The ``"auto"`` mode applies the *minority rule*: compute a global Otsu
-    threshold; whichever side (bright or dark) occupies **less than half** the
-    pixels is assumed to be the perforations, because holes are always a
-    minority of pixels on a roll image.
+    threshold and take the less common side as perforations.
+    Use ``"adaptive"`` when the paper brightness varies across the scan.
+    It infers the polarity and measures local contrast across the roll
+    (columns, v), so long holes can extend along u. With no roll mask the
+    full image is treated as paper.
     """
     from skimage import filters
 
-    g = np.asarray(gray, dtype=np.float64)
+    if mode == "adaptive":
+        return binarize_in_roll(
+            gray, np.ones(gray.shape, dtype=np.bool_), mode,
+            speckle_min_area_px=speckle_min_area_px,
+            opening_kernel_px=opening_kernel_px,
+        )
 
+    g = np.asarray(gray, dtype=np.float64)
     resolved = mode
     if resolved == "auto":
         otsu_thr = float(filters.threshold_otsu(g))  # type: ignore[no-untyped-call]
@@ -76,14 +84,6 @@ def binarize(
     elif resolved == "dark_holes":
         thr = float(filters.threshold_otsu(g))  # type: ignore[no-untyped-call]
         raw = g < thr
-    elif resolved == "adaptive":
-        global_thr = float(filters.threshold_otsu(g))  # type: ignore[no-untyped-call]
-        bright_frac = float(np.mean(g > global_thr))
-        bright_minority = bright_frac < 0.5
-        local_thr: NDArray[Any] = filters.threshold_sauvola(  # type: ignore[no-untyped-call]
-            g, window_size=25
-        )
-        raw = g > local_thr if bright_minority else g < local_thr
     else:
         raise ValueError(f"Unknown binarization mode: {mode!r}")
 
@@ -119,12 +119,20 @@ def binarize_in_roll(
     """Binarize **within** a roll mask: a perforation is a spot that looks like
     the background (the bed seen through the hole).
 
-    The polarity is decided from the roll's own pixels (the perforations are a
-    minority), so this works whether holes are brighter (white bed) or darker
-    (dark backing) than the roll material, and background outside the roll can
-    never be mistaken for a hole.
+    Only pixels inside ``roll_mask`` contribute to the threshold. The
+    ``"auto"`` mode treats the less common side of a global threshold as
+    holes. The ``"adaptive"`` mode infers bright or dark holes from the roll
+    and estimates the paper brightness locally across v. Pixels outside
+    the roll stay false.
     """
     from skimage import filters
+
+    if mode == "adaptive":
+        from perfora.pipeline.stages._adaptive import adaptive_mask
+
+        paper = np.asarray(roll_mask, dtype=np.bool_)
+        raw = adaptive_mask(gray, paper)
+        return _clean(raw, speckle_min_area_px, opening_kernel_px) & paper
 
     g = np.asarray(gray, dtype=np.float64)
     roll_vals = g[roll_mask]
@@ -133,7 +141,7 @@ def binarize_in_roll(
     thr = float(filters.threshold_otsu(roll_vals))  # type: ignore[no-untyped-call]
 
     resolved = mode
-    if resolved in ("auto", "adaptive"):
+    if resolved == "auto":
         bright_frac = float(np.mean(roll_vals > thr))
         resolved = "bright_holes" if bright_frac < 0.5 else "dark_holes"
     raw = (g > thr) if resolved == "bright_holes" else (g < thr)

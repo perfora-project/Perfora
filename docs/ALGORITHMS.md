@@ -19,6 +19,27 @@ assumes **rows = u, columns = v**.
 Goal: from a raw scan that may be rotated, skewed, and surrounded by background,
 produce a tight, axis-aligned `RollImage` plus a `Calibration`.
 
+By default, `ImageSource` estimates the background colour from the median of
+each BGR channel around the scan border. It measures each pixel's Euclidean
+distance from that colour. Even with 8-bit channels the distance can reach
+`255 × √3`, so `foreground_mask` uses a 16-bit histogram. It rescales the distance
+image only if the maximum exceeds the histogram's range. OpenCV selects
+and applies Otsu's threshold in the same integer bins. The original distance
+must also exceed `min_dist` to reject background noise.
+
+A single Otsu split can cut across a shaded sheet. For the crop,
+`ImageSource` sets `follow_shading=True`. Grow the foreground through
+connected pixels above the noise floor where the range of the 3×3 distance
+bins is at most a quarter of the threshold and at most twice the noise
+floor in the same units. This stops at a sharp change such as a scanner
+rim. Include the one-pixel border lost to the neighbourhood check, still
+requiring the original colour distance to exceed `min_dist`.
+
+The largest connected region, with its holes filled, gives the paper outline
+for deskewing and cropping. If no usable region is found, the quadrilateral
+fallback below finds the page corners. Supplying `page_corners_px` skips both
+detection steps and goes straight to the perspective warp.
+
 ```
 function deskew_and_crop(raw_bgr, dpi, physical_width_mm):
     gray = to_gray(raw_bgr)
@@ -66,35 +87,44 @@ function deskew_and_crop(raw_bgr, dpi, physical_width_mm):
 Notes:
 - `order_corners` sorts the four points into a canonical TL/TR/BR/BL ordering
   (sum/diff-of-coordinates trick) so the warp is stable.
-- Skew that is *not* a clean perspective (paper curl, slight barrelling) is left
-  to the lane-finder's windowed estimation (§4), which tolerates gentle drift.
+- The lane finder handles residual skew and sideways bends (§4.4). It needs
+  the roll mask to measure a bend. The page-quad fallback has no such mask.
 
 ---
 
 ## 2. Preprocess / binarize (stage: preprocess)
 
-Produce a clean binary `mask` where **True = perforation**.
+The boolean `mask` is true at perforations. When the source supplies a roll
+outline, only pixels inside it contribute to the threshold. Otherwise the
+whole image is treated as paper.
 
-Two illumination regimes exist and must both work:
-- **Backlit / transmissive scans:** holes are *bright* (light passes through).
-- **Reflective scans:** holes are *dark* (shadow / show-through of dark backing).
+`auto` uses a single Otsu threshold on the grey levels and treats the less
+common side as holes. `bright_holes` and `dark_holes` select a side explicitly.
+All three use the same global threshold.
 
-```
-function binarize(gray, mode="auto"):
-    if mode == "auto":
-        mode = "bright_holes" if median(border_region) < median(center_region)
-                              else "dark_holes"
-    if mode == "bright_holes":
-        thr = threshold_otsu(gray); mask = gray > thr
-    else:
-        thr = threshold_otsu(gray); mask = gray < thr
-    mask = remove_small_objects(mask, min_area_px)         # speckle
-    mask = binary_opening(mask, small_kernel)              # detach touching holes
-    return mask
-```
+Use `adaptive` for uneven lighting. A long punch can fill a neighbourhood
+along u. Across v, the paper to either side still gives a local reference.
 
-Adaptive thresholding (`threshold_sauvola`/local Otsu) is the fallback when the
-scan has uneven lighting. Expose the choice via `Config`.
+1. Estimate noise from the median absolute difference between adjacent rows.
+   Infer the polarity from the tails of the brightness differences around a
+   local mean. When dense chords make the tails similar, check the side
+   margins. A sparse scan may need a comparison of both polarities.
+2. Smooth the image slightly. Normalise both the mean and the blur by the
+   paper coverage so the scanner bed stays out of the estimate. Apply a
+   horizontal top-hat filter, reversing the sign for dark holes. The opening
+   estimates the local paper brightness. Exclude off-paper pixels from both
+   the minimum and maximum filters.
+3. Halve the filter radius while at least 95% of the original squared
+   contrast above the noise cutoff remains. This keeps the window small
+   enough to follow shading without assuming a lane pitch.
+4. Threshold at 40% of the peak contrast in a 9×9 neighbourhood. Set a lower
+   bound from the noise level and the spread of weak responses below an
+   Otsu split of the contrast image. This helps suppress scanner stripes.
+5. Require a brightness step on each side of a candidate run across v.
+   A single shadow edge usually gives just one step.
+
+All modes remove components smaller than `speckle_min_area_px` and apply a
+square binary opening of side `opening_kernel_px` before hole extraction.
 
 ---
 
@@ -190,42 +220,81 @@ The linear regression of *measured peak position* against *nominal lane index* i
 the key trick: it yields a sub-pixel pitch and offset and naturally averages out
 per-lane jitter. `n_lanes` = number of comb teeth spanning the play area.
 
-### 4.4 Robustness to skew / stretch (windowed consensus)
+### 4.4 Residual skew and paper curvature
 
-A single global profile blurs if the roll drifts along its length. Compute the
-profile and pitch in several overlapping windows along `u`, then reconcile:
+The lane finder estimates pitch in overlapping bands along `u` and takes
+the median. It searches small linear slopes for the strongest comb fit
+after subtracting the drift from the hole columns. A single slope can
+correct a tilt but misses bends that change direction.
+
+When `lane_curvature` is enabled and the source supplies a roll mask, try a
+second fit. Measure the first and last paper columns on each nonempty row.
+Keep rows within 7.5% of the median width, requiring at least 55% of rows
+and 90% of hole centres in this part of the roll. Interpolate gaps, then
+smooth the centre and width with a median filter followed by a Gaussian.
+Skip the second fit when the centre barely moves or its standard deviation
+is no greater than half that of the width. A defect on a single edge
+can move the apparent centre by half the width change.
+
+For each hole, map its cross-roll position into a grid centred on the
+cropped image with the median paper width. All distances in this formula
+use the same units.
 
 ```
-function lane_model(holes, n_cols, n_rows, config):
-    windows = split_u_into_overlapping_bands(n_rows, k=config.n_windows)
-    estimates = [estimate_pitch_and_offset(holes in w) for w in windows]
-    pitch  = robust_mean(e.pitch for e in estimates)      # median / trimmed mean
-    # Allow v0 to vary linearly with u (captures gentle skew): fit v0(u).
-    v0_of_u = linregress(window_centre_u -> e.v0)
-    conf = consistency_score(estimates)                   # low variance -> high conf
-    return LaneModel(pitch, v0_at_u0, n_lanes, conf, method)
+v_fit = image_centre + (v_scan - paper_centre(u)) * median_width / paper_width(u)
 ```
 
-If `v0` drift across windows exceeds a fraction of pitch, store the linear
-`v0(u)` correction so assignment (§4.5) uses the right lane centres at each `u`.
+The original and corrected fits use the same pitch search, residual skew
+search and user overrides. Split the scan into four equal bands along
+`u`. Fit on bands 1 and 3 and score on 2 and 4, then swap. Each half
+needs at least six holes. The score is the mean of
+`cos(2π × (v - v0) / pitch)` after residual skew correction. A centre
+scores 1 and a point halfway between lanes scores −1. For this check the
+grid extends past the outermost training holes, since another band may
+use different lanes.
+
+Require a score of at least 0.8 and an improvement of at least 0.02
+over the original fit in both directions and on the complete scan. If
+the original fit finds no pitch, the corrected fit still has to pass the
+absolute threshold. With automatic pitch and count, reject a corrected
+grid whose occupied indices all fall on a coarser grid. For example, a
+half-pitch error puts every hole on an even lane and can score nearly 1.
 
 ### 4.5 Assign holes to lanes
 
-```
-function assign(holes, lane_model, config):
-    for h in holes:
-        v_mm = to_mm_v(h.centroid_px.col)
-        lane, residual = lane_model.nearest_lane(v_mm, at_u=to_mm_u(h.centroid_px.row))
-        if abs(residual) <= config.lane_tol_frac * lane_model.pitch_mm:
-            h.lane = lane
-        else:
-            h.lane = lane                                  # tentative
-            review.add(AMBIGUOUS_LANE, ref=h, conf=1 - residual/(0.5*pitch))
-```
+A comb fit gives a phase modulo one pitch. By default we shift it so the first
+used lane is lane 0. With only a known count, we fit the grid between the two
+outermost used lanes. That assumes both edge lanes are in use.
 
-Holes landing between two lane centres (residual near half a pitch) are assigned
-to the nearest but flagged for review. This is exactly the "uncertain box"
-behaviour, applied to holes.
+A session's `lane_v0_mm` fixes the centre of lane 0 at `u = 0`, even if the
+first few lanes are silent. A supplied pitch is kept exactly. Otherwise, with
+a known count `N > 1`, we compare two spacings.
+
+- the local comb fit, using the span from lane 0 to the holes to guard against
+  doubling the pitch just because the margins are wide
+- the distance from lane 0 to the rightmost peak divided by `N - 1`
+
+The second fit assumes the last lane is in use. We take it if the first grid
+extends beyond the scan or the second has a smaller mean squared distance to
+the nearest valid lane. We measure distances in pitches and cap them at half
+a pitch for this comparison so a stray hole has limited influence. The skew
+search can slide the grid sideways, so we also check the original columns
+against the fixed origin. We keep the skew correction only if it helps.
+
+With a fixed origin and no count, the grid runs from lane 0 through the last
+used lane, with at least one lane. Silent lanes beyond the last hole need an
+explicit count.
+
+Map each original centroid into the chosen grid, subtracting the fitted
+linear drift exactly once. A hole outside the grid goes to the nearest
+edge lane. If the absolute distance to the assigned lane exceeds
+`lane_tol_frac * pitch`, note assembly flags the note for
+`AMBIGUOUS_LANE` review.
+
+Travel positions, hole boxes and the source image stay unchanged. For text
+scope and note association, project the box at its middle row into the lane
+grid. Keep the original box for OCR, display and export. Project the lane
+and note overlays back onto the scan using the inverse map.
 
 ---
 
@@ -272,51 +341,53 @@ guessed/supplied, a separate optional pass fills `NoteEvent.pitch`.
 
 ## 6. Slit-scan video reconstruction (VideoSource) — CORE
 
-Reconstruct one flat strip from a video of the roll moving past the camera.
-Because rolls are highly periodic, feature-based panorama stitching (SIFT/ORB +
-homography, `cv2.Stitcher`) mis-matches repeated holes and ghosts — **do not use
-it**. Instead measure inter-frame translation and append thin slices (a
-push-broom / slit-scan reconstruction).
+Reconstruction measures how the roll moves between consecutive frames.
+Repeated hole patterns make feature-based panorama stitching unreliable.
+Instead, sample the centre row of each frame as the paper passes the camera.
+
+Apply the Hann window to two temporary arrays. Some OpenCV builds apply a
+window passed to `phaseCorrelate` in place when the input needs no padding.
+That can darken the sampled rows and apply the window twice to the next
+reference frame. The optical-flow fallback also needs the original pixels.
+
+Zero-pad the windowed arrays on the bottom and right to even transform sizes.
+An odd transform can put the correlation peak half a pixel away from the
+centre even for two identical frames. For an axis of length `n`, use
+`2 * cv2.getOptimalDFTSize((n + 1) // 2)`. Padding stays out of the strip and
+its calibration.
 
 ```
 function reconstruct(video, config):
     frames = iter_frames(video)
-    ref = to_gray(first usable frame within roi)
-    strip_rows = []                                  # accumulated slices (lists of pixels)
-    accumulated_shift = 0.0
-    prev = ref
+    prev = to_gray(crop(next(frames), roi))
+    strip_rows = [centre_row(prev)]
+    accumulated_shift = signed_travel = lateral_shift = 0.0
     for frame in frames:
         g = to_gray(crop(frame, roi))
-        # 1. Estimate translation between consecutive frames.
-        (dv, du), response = phase_correlate(prev, g)    # cv2.phaseCorrelate (sub-pixel)
-        #   du is the travel-direction shift; dv should be ~0 (lateral drift).
+        (dv, du), response = phase_correlate(windowed(prev), windowed(g))
         if response < config.min_corr_response:
-            (du, dv) = optical_flow_translation(prev, g)  # Farneback fallback
-        accumulated_shift += du
-        # 2. Emit slices for each new row of travel revealed since last frame.
+            (du, dv) = optical_flow_translation(prev, g)
+        signed_travel += du
+        lateral_shift += dv
+        accumulated_shift += abs(du)
         while accumulated_shift >= 1.0:
-            row = sample_center_line(g, offset)           # one (or few) pixel row(s)
-            strip_rows.append(correct_lateral(row, dv))   # compensate small dv
+            strip_rows.append(correct_lateral(centre_row(g), lateral_shift))
             accumulated_shift -= 1.0
         prev = g
-    strip = stack(strip_rows)                             # H x W reconstructed image
-    return strip
+    if len(strip_rows) < 2:
+        raise VideoReconstructionError
+    return orient_rows(stack(strip_rows), travel, signed_travel)
 ```
 
-Details and safeguards:
-- **Constant-ish speed not required:** the accumulator emits slices proportional
-  to measured travel, so variable feed speed is handled — slow frames emit fewer
-  rows, fast frames more.
-- **Direction auto-detect (`travel="auto"`):** infer the sign/axis of motion from
-  the dominant `phaseCorrelate` shift over the first N frames.
-- **Lateral drift (`dv`):** small side-to-side wobble is corrected per slice;
-  large `dv` lowers confidence and is logged.
-- **Output:** the reconstructed `strip` is handed to the **same** deskew/crop
-  (§1) and then the identical hole/lane/note path. Calibration along `u` comes
-  from "1 slice = 1 px"; along `v` from the frame's `roi` width and any supplied
-  `physical_width_mm`.
-- Raise `VideoReconstructionError` only if correlation collapses for a sustained
-  stretch (e.g. occlusion); otherwise degrade and flag.
+With `travel="auto"`, the sign of the total displacement sets the row order.
+The accumulator uses the magnitude of each step. A fast frame can contribute
+the same row more than once, and reversing the feed can duplicate a stretch
+of the roll. A clip with fewer than two frames or less than one pixel of
+accumulated travel raises `VideoReconstructionError`.
+
+Each emitted row represents one pixel of travel along `u`. For a supplied
+`physical_width_mm`, divide by the width of the original region of interest
+in pixels to get the scale on both axes. A supplied `dpi` takes precedence.
 
 ---
 
@@ -345,21 +416,24 @@ Boxes near a band boundary get `UNCERTAIN_SCOPE` review items.
 A `TIMELINE` box annotates the notes it spans along `u`.
 
 ```
-function associate(text_region, notes, config):
-    u0, u1 = text_region.bbox_mm.u_span
+function associate(text_region, notes, config, curve):
+    box = text_region.bbox_mm
+    if curve is present:
+        box = curve.lane_box(box)
+    u0, u1 = box.u_span
     pad = config.assoc_pad_mm                         # small tolerance
     hits = [i for i,n in enumerate(notes)
             if n.u_end_mm >= u0 - pad and n.u_start_mm <= u1 + pad]
-    if config.assoc_lane_aware:                       # optional: bias to nearby lanes
-        hits = filter_by_v_proximity(hits, text_region.bbox_mm.v_center, notes)
+    if config.assoc_lane_aware:
+        hits = [i for i in hits if box.v0 - pad <= notes[i].v_center_mm <= box.v1 + pad]
     text_region.associated_note_ids = tuple(hits)
     return text_region
 ```
 
-So a handwritten "louder" sitting beside a passage attaches to exactly the notes
-in that `u`-range — answering "which notes were meant to be played louder".
-Optional `category` tagging (e.g. recognizing dynamic words) is a thin lookup on
-top, never required for association.
+The text stage uses the same overlap test for manually added timeline boxes
+and boxes moved to the timeline. On a curved roll, map the box at its middle
+row before comparing it with lane centres. Keep the saved box in scan
+coordinates. Moving a box to a global scope clears its links.
 
 ---
 
@@ -370,7 +444,7 @@ A single place builds `ReviewItem`s so thresholds stay consistent:
 - **Text:** `confidence < config.ocr_conf_min` → `LOW_OCR_CONFIDENCE`; a box with
   no recognizer output → `DETECTED_NOT_RECOGNIZED`; handwriting almost always
   lands here more than print — that is expected and is the point of the queue.
-- **Lanes:** residual > half-tolerance → `AMBIGUOUS_LANE`.
+- **Lanes:** absolute residual above `lane_tol_frac * pitch_mm` → `AMBIGUOUS_LANE`.
 - **Notes:** below min length or low endpoint sharpness → `SHORT_OR_NOISY_NOTE`.
 - **Scope:** box within `config.scope_edge_mm` of a band boundary →
   `UNCERTAIN_SCOPE`.
