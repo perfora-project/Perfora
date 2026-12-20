@@ -59,12 +59,16 @@ class StagePreview:
     legend : tuple[tuple[str, tuple[int, int, int]], ...]
         Optional ``(label, BGR-colour)`` entries drawn as a legend key on the
         rasterized image, so overlay colours are self-explanatory.
+    mask : NDArray of bool or None, optional
+        Perforation mask for the ``"mask"`` base. Rows follow ``u``, columns
+        follow ``v``. Treat this array as read-only since stages share it.
     """
 
     base: str
     overlays: tuple[Overlay, ...] = ()
     summary: dict[str, str | float | int] = field(default_factory=dict)
     legend: tuple[tuple[str, tuple[int, int, int]], ...] = ()
+    mask: NDArray[np.bool_] | None = field(default=None, repr=False, compare=False)
 
     def rasterize(self, image: RollImage) -> NDArray[Any]:
         """Bake the overlays onto a BGR image and return it.
@@ -72,9 +76,9 @@ class StagePreview:
         Parameters
         ----------
         image : RollImage
-            Source image whose ``gray``/``color`` provides the base raster. The
-            ``mask`` base is read from ``image`` only if present; otherwise a
-            blank canvas the size of ``gray`` is used.
+            Source image for the grey and colour bases. A ``"mask"`` preview
+            renders its perforations white on black, falling back to grey
+            if the preview has no mask.
 
         Returns
         -------
@@ -102,8 +106,11 @@ class StagePreview:
         if self.base == "none":
             h, w = gray.shape[:2]
             return np.zeros((h, w, 3), dtype=np.uint8)
-        # "gray" | "mask" | "strip" | fallback: promote single channel to BGR
-        g = np.asarray(gray)
+        # Use a fixed scale even if the whole mask is True or False.
+        if self.base == "mask" and self.mask is not None:
+            g = np.multiply(self.mask, 255, dtype=np.uint8)
+        else:
+            g = np.asarray(gray)
         if g.dtype != np.uint8:
             g = _to_uint8(g)
         return cv2.cvtColor(g, cv2.COLOR_GRAY2BGR)

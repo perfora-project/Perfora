@@ -325,7 +325,10 @@ def test_cli_preview_dir(tmp_path: Path) -> None:
     # Files carry a zero-padded numeric prefix so a browser sorts them in order
     suffixes = sorted(n.split("__", 1)[1] for n in names)
     assert suffixes[0].startswith("00_")
-    assert any(s.startswith("01_") for s in suffixes)
+    mask_path = preview_dir / "roll__01_preprocess.png"
+    mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
+    assert mask is not None
+    assert np.unique(mask).tolist() == [0, 255]
 
 
 # ---------------------------------------------------------------------------

@@ -201,6 +201,7 @@ class Preprocess:
         )
         return StagePreview(
             base="mask",
+            mask=ctx.mask,
             overlays=(),
             summary={"hole_fraction": round(hole_frac, 4), "mode": mode},
         )

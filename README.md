@@ -171,8 +171,8 @@ uv run perfora -i my_roll.tif -o my_roll.perfora.json --dpi 600 --preview-dir ./
 ```
 my_roll__00_input.png        the image perfora actually works on (deskewed,
                              and downscaled if the scan was very large)
-my_roll__01_preprocess.png   perforations isolated as a black/white mask
-my_roll__02_holes.png        each perforation boxed
+my_roll__01_preprocess.png   cleaned mask with white perforations on black
+my_roll__02_holes.png        the same mask with detected holes boxed
 my_roll__03_lanes.png        the measured lane lines + density profile
 my_roll__04_notes.png        assembled notes, coloured by confidence
 my_roll__05_text.png         text regions, labelled by scope

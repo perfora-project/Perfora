@@ -613,6 +613,8 @@ class StagePreview:
     base: str                                  # image to draw on: "color"|"gray"|"mask"|"strip"|"none"
     overlays: tuple[Overlay, ...]
     summary: dict[str, str | float | int]      # short facts for a status line
+    legend: tuple[tuple[str, tuple[int, int, int]], ...] = ()
+    mask: np.ndarray | None = None             # shared boolean perforation mask
     def rasterize(self, image: RollImage) -> "np.ndarray": ...   # convenience: bake overlays (OpenCV)
 ```
 
@@ -622,6 +624,10 @@ core dep) for quick display or writing a PNG. Per-stage examples: deskew →
 page-quad overlay; holes → hole boxes; lanes → the `v`-density profile + lane
 centre-lines + captured pitch; notes → note spans coloured by confidence; text →
 boxes coloured by scope with the recognized string and a review flag.
+
+The `preprocess` and `holes` previews share the boolean mask in `ctx.mask`.
+Treat it as read-only. Rasterization draws perforations in white on black,
+then adds the boxes for `holes`. The source image stays unchanged.
 
 ### 12.4 Interaction points — what a generic UI can edit
 

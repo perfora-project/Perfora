@@ -147,6 +147,21 @@ def test_preprocess_preview_fields() -> None:
     assert isinstance(prev.summary["mode"], str)
 
 
+def test_preprocess_preview_renders_cleaned_mask() -> None:
+    """Dark perforations render white, and filtered speckle stays black."""
+    gray = _dark_holes_gray()
+    gray[100, 5] = 30
+    ctx = _make_ctx(gray)
+    stage = Preprocess()
+    stage.run(ctx)
+
+    raster = stage.preview(ctx).rasterize(ctx.image)
+    expected = np.zeros((*gray.shape, 3), dtype=np.uint8)
+    for r0, c0, r1, c1 in _SLOTS:
+        expected[r0:r1, c0:c1] = 255
+    np.testing.assert_array_equal(raster, expected, strict=True)
+
+
 def test_preprocess_interaction_points_four_modes() -> None:
     """interaction_points lists exactly the four valid binarization modes."""
     gray = _bright_holes_gray()
@@ -234,6 +249,11 @@ def test_hole_extraction_preview_boxes_match_holes() -> None:
     prev = HoleExtraction().preview(ctx)
     assert prev.base == "mask"
     assert len(prev.overlays) == 1
+
+    raster = prev.rasterize(ctx.image)
+    assert (raster[0, 0] == 0).all()  # paper outside the boxes
+    assert (raster[30, 10] == 255).all()  # inside the first slot
+    assert np.ptp(raster[30, 5]) > 0  # coloured box edge
 
     overlay = prev.overlays[0]
     assert overlay.kind == "boxes"

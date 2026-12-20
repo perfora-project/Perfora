@@ -199,6 +199,7 @@ class HoleExtraction:
         ]
         return StagePreview(
             base="mask",
+            mask=ctx.mask,
             overlays=(Overlay(kind="boxes", data=boxes),),
             summary={"n_holes": len(ctx.holes)},
         )

@@ -7,6 +7,12 @@ pre-1.0, the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Fixed
+
+- The `preprocess` preview now shows the binary mask used for hole detection.
+  The `holes` preview draws its boxes over the same mask. Both previously
+  showed the greyscale scan underneath.
+
 ### Changed
 
 - **`CLAUDE.md` is now `AGENTS.md`.** The project contract is tool-agnostic, so
