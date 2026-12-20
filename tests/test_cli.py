@@ -86,6 +86,135 @@ def test_cli_process_multi_input_dir_output(tmp_path: Path) -> None:
     assert len(doc2.notes) > 0, "roll2 has no notes"
 
 
+@pytest.mark.parametrize(
+    "second",
+    [
+        "other/roll.png",
+        "roll.tif",
+        "roll.png",
+        pytest.param(
+            "other/ROLL.png",
+            marks=pytest.mark.skipif(
+                sys.platform not in {"win32", "darwin"},
+                reason="case-insensitive output names",
+            ),
+        ),
+    ],
+)
+def test_cli_rejects_colliding_batch_before_writing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], second: str
+) -> None:
+    from perfora.cli import main
+
+    (tmp_path / "other").mkdir()
+    first = _make_roll_image(tmp_path, "roll.png")
+    other = tmp_path / second
+    if other != first:
+        _make_roll_image(tmp_path, second, n_lanes=15)
+    out = tmp_path / "out"
+    previews = tmp_path / "previews"
+
+    args = ["-i", str(first), str(other), "-o", str(out)]
+    code = main(args + ["--preview-dir", str(previews)] + _dpi_args())
+
+    assert code == 2
+    err = capsys.readouterr().err
+    assert str(first) in err and str(other) in err
+    assert "roll.perfora.json" in err.lower()
+    assert not out.exists()
+    assert not previews.exists()
+
+
+def test_cli_force_cannot_overwrite_another_batch_result(tmp_path: Path) -> None:
+    from perfora.cli import main
+
+    # A collision late in the list must also leave the first result untouched.
+    names = ("first.png", "roll.png", "roll.tif")
+    inputs = [_make_roll_image(tmp_path, name) for name in names]
+    out = tmp_path / "out"
+    out.mkdir()
+    previous = out / "first.perfora.json"
+    previous.write_bytes(b"previous result")
+    code = main(["-i", *map(str, inputs), "-o", str(out), "--force", *_dpi_args()])
+    assert code == 2
+    assert previous.read_bytes() == b"previous result"
+    assert not (out / "roll.perfora.json").exists()
+
+
+def test_cli_checks_existing_previews_before_starting_batch(tmp_path: Path) -> None:
+    from perfora.cli import main
+
+    a = _make_roll_image(tmp_path, "a.png")
+    b = _make_roll_image(tmp_path, "b.png")
+    previews = tmp_path / "previews"
+    previews.mkdir()
+    existing = previews / "b__03_lanes.png"
+    existing.write_bytes(b"previous preview")
+    out = tmp_path / "out"
+    args = ["-i", str(a), str(b), "-o", str(out), "--preview-dir", str(previews)]
+    args += _dpi_args()
+    assert main(args) == 2
+    assert not out.exists()
+    assert list(previews.iterdir()) == [existing]
+    assert existing.read_bytes() == b"previous preview"
+
+    assert main([*args, "--force"]) == 0
+    assert cv2.imread(str(existing)) is not None
+    for stem in ("a", "b"):
+        assert (out / f"{stem}.perfora.json").is_file()
+        assert (previews / f"{stem}__00_input.png").is_file()
+
+
+def test_cli_force_cannot_overwrite_an_input_with_a_preview(tmp_path: Path) -> None:
+    from perfora.cli import main
+
+    first = _make_roll_image(tmp_path, "roll.png")
+    other = _make_roll_image(tmp_path, "roll__00_input.png", n_lanes=15)
+    before = other.read_bytes()
+    out = tmp_path / "out"
+    args = ["-i", str(first), str(other), "-o", str(out), "--force"]
+    code = main(args + ["--preview-dir", str(tmp_path)] + _dpi_args())
+    assert code == 2
+    assert other.read_bytes() == before
+    assert not out.exists()
+
+
+def test_cli_rejects_document_and_preview_using_same_path(tmp_path: Path) -> None:
+    from perfora.cli import main
+
+    roll = _make_roll_image(tmp_path)
+    out = tmp_path / "roll__00_input.png"
+    args = ["-i", str(roll), "-o", str(out), "--preview-dir", str(tmp_path)]
+    code = main(args + _dpi_args())
+    assert code == 2
+    assert not out.exists()
+
+
+def test_cli_force_protects_hard_linked_inputs(tmp_path: Path) -> None:
+    from perfora.cli import main
+
+    roll = _make_roll_image(tmp_path)
+    before = roll.read_bytes()
+    out = tmp_path / "result.perfora.json"
+    try:
+        out.hardlink_to(roll)
+    except OSError:
+        pytest.skip("hard links unavailable on this filesystem")
+    code = main(["-i", str(roll), "-o", str(out), "--force", *_dpi_args()])
+    assert code == 2
+    assert roll.read_bytes() == before
+
+
+def test_cli_rejects_document_used_as_preview_directory(tmp_path: Path) -> None:
+    from perfora.cli import main
+
+    roll = _make_roll_image(tmp_path)
+    out = tmp_path / "result.perfora.json"
+    args = ["-i", str(roll), "-o", str(out), "--preview-dir", str(out)]
+    assert main(args + _dpi_args()) == 2
+    assert not out.exists()
+
+
 # ---------------------------------------------------------------------------
 # 2. Format underscore alias
 # ---------------------------------------------------------------------------

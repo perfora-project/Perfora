@@ -160,7 +160,8 @@ uv run perfora -i my_roll.tif -o my_roll.perfora.json --dpi 600
 
 That's the standard path. Two things that help when it doesn't go smoothly:
 
-**Look at what it did.** Ask for a picture of every stage:
+**Look at what it did.** Ask for a picture of every stage. If you've already
+written the result above, add `--force` to replace it or choose a new `-o` path.
 
 ```bash
 uv run perfora -i my_roll.tif -o my_roll.perfora.json --dpi 600 --preview-dir ./previews
@@ -187,6 +188,14 @@ the lane model is right and the rest will follow.
 uv run perfora -o ./decoded/ --dpi 600 -i scans/*.tif
 # -> decoded/<each-scan-name>.perfora.json
 ```
+
+Check the filenames before running a batch. For example, `a/roll.tif` and
+`b/roll.png` would both produce `roll.perfora.json`. In that case perfora
+names both inputs and exits with code 2 before writing anything. Rename one
+scan or process them separately in different output and preview directories.
+
+`--force` lets you replace existing documents and preview PNGs. Each output
+still needs its own path, and none can overwrite an input.
 
 Images and videos can be mixed in one command. perfora identifies each file by
 sniffing its content (via `libmagic`/`python-magic`), so a wrong or missing

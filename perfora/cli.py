@@ -15,7 +15,7 @@ Four subcommands
 Exit codes
 ----------
 0   Success.
-2   Usage error (bad arguments or bad ``-o`` semantics).
+2   Usage error (bad arguments, conflicting paths or an existing output).
 3   No lanes detected or unreadable input.
 4   Review queue non-empty and ``--review fail`` was requested.
 """
@@ -27,7 +27,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, NamedTuple, NoReturn
 
 from perfora.config import Config
 from perfora.errors import FormatError, LaneDetectionError, PerforaError
@@ -158,12 +158,6 @@ def _die(code: int, msg: str) -> NoReturn:
     raise _Exit(code)
 
 
-def _check_overwrite(path: Path, force: bool) -> None:
-    """Raise :class:`_Exit`(2) if *path* exists and *force* is ``False``."""
-    if path.exists() and not force:
-        _die(2, f"output already exists (use --force to overwrite): {path}")
-
-
 # ---------------------------------------------------------------------------
 # Argparse parser that never calls sys.exit
 # ---------------------------------------------------------------------------
@@ -184,32 +178,94 @@ class _Parser(argparse.ArgumentParser):
 # ---------------------------------------------------------------------------
 # Output-path resolution
 # ---------------------------------------------------------------------------
-def _resolve_output(
+class _Job(NamedTuple):
+    inp: str
+    out: Path
+    previews: dict[str, Path]
+
+
+def _path_key(path: Path) -> Path | tuple[int, int]:
+    """Compare existing files by identity (including hard links), new ones by path."""
+    try:
+        info = path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    else:
+        if info.st_ino:
+            return info.st_dev, info.st_ino
+
+    resolved = path.resolve()
+    # WindowsPath already ignores case. macOS uses PosixPath even on the
+    # default case-insensitive volumes.
+    if sys.platform == "darwin":
+        return Path(str(resolved).casefold())
+    return resolved
+
+
+def _plan_batch(
     inputs: list[str],
     output_arg: str,
     format_id: str,
+    preview_dir: Path | None,
     force: bool,
-) -> list[Path]:
-    """Return one output :class:`Path` per input entry.
-
-    Raises :class:`_Exit`(2) on usage errors.
-    """
+) -> list[_Job]:
+    """Check all document and preview paths before decoding or writing anything."""
     ext = _writer_extension(format_id)
-    trailing_slash = output_arg.endswith("/") or output_arg.endswith(os.sep)
     out = Path(output_arg)
+    as_dir = len(inputs) > 1 or out.is_dir() or output_arg.endswith(("/", os.sep))
+    if preview_dir is not None:
+        from perfora.pipeline.pipeline import default_pipeline
 
-    if len(inputs) > 1:
-        if out.exists() and not out.is_dir():
-            _die(2, f"-o must be a directory for multiple inputs: {output_arg!r}")
-        out.mkdir(parents=True, exist_ok=True)
-        return [out / (Path(inp).stem + ext) for inp in inputs]
+        stages = ["input", *(stage.name for stage in default_pipeline().stages)]
 
-    # Single input
-    if trailing_slash or (out.exists() and out.is_dir()):
-        out.mkdir(parents=True, exist_ok=True)
-        return [out / (Path(inputs[0]).stem + ext)]
+    jobs: list[_Job] = []
+    for inp in inputs:
+        stem = Path(inp).stem
+        document = out / (stem + ext) if as_dir else out
+        previews = {}
+        if preview_dir is not None:
+            previews = {
+                name: preview_dir / f"{stem}__{i:02d}_{name}.png"
+                for i, name in enumerate(stages)
+            }
+        jobs.append(_Job(inp, document, previews))
 
-    return [out]
+    _check_outputs(jobs, force)
+    return jobs
+
+
+def _check_outputs(jobs: list[_Job], force: bool) -> None:
+    """Reject collisions within a batch even if replacing old files is allowed."""
+    sources = {_path_key(Path(job.inp)): job.inp for job in jobs}
+    targets: dict[Path | tuple[int, int], tuple[str, Path]] = {}
+    directories: set[Path] = set()
+    for inp, document, previews in jobs:
+        for path in (document, *previews.values()):
+            directories.add(path.parent)
+            key = _path_key(path)
+            if key in sources:
+                _die(2, f"output {path} for {inp} would overwrite input {sources[key]}")
+            if key in targets:
+                previous, _ = targets[key]
+                _die(
+                    2,
+                    f"output collision: {previous} and {inp} both write {path}. "
+                    "Choose distinct names or run separately with different outputs.",
+                )
+            targets[key] = (inp, path)
+
+    for directory in directories:
+        for parent in (directory, *directory.parents):
+            if parent.is_dir():
+                break
+            if parent.exists() or _path_key(parent) in targets:
+                _die(2, f"output needs a directory but {parent} is a file")
+
+    for _, path in targets.values():
+        if path.is_dir():
+            _die(2, f"output file is a directory: {path}")
+        if not force and path.exists():
+            _die(2, f"output already exists (use --force to overwrite): {path}")
 
 
 # ---------------------------------------------------------------------------
@@ -297,7 +353,7 @@ def _process_one(
     roi: tuple[int, int, int, int] | None,
     travel: str,
     config: Config,
-    preview_dir: Path | None,
+    previews: dict[str, Path],
     verbosity: int,
     quiet: bool,
 ) -> RollDocument:
@@ -335,14 +391,14 @@ def _process_one(
     out.parent.mkdir(parents=True, exist_ok=True)
     write_document(doc, out, format=format_id)
 
-    if preview_dir is not None:
-        _write_stage_previews(session, inp, preview_dir, cv2)
+    if previews:
+        _write_stage_previews(session, previews, cv2)
 
     return doc
 
 
 def _write_stage_previews(
-    session: Session, inp: str, preview_dir: Path, cv2: Any
+    session: Session, paths: dict[str, Path], cv2: Any
 ) -> None:
     """Write one numbered PNG per stage (plus the input the system uses).
 
@@ -351,20 +407,18 @@ def _write_stage_previews(
     works on (deskewed and, for large scans, downscaled), then ``01_preprocess``,
     ``02_holes``, and so on.
     """
-    preview_dir.mkdir(parents=True, exist_ok=True)
-    stem = Path(inp).stem
+    paths["input"].parent.mkdir(parents=True, exist_ok=True)
     ctx_image = session.ctx.image
 
     # Stage 0: the input image as the pipeline uses it.
     base = ctx_image.color if ctx_image.color is not None else ctx_image.gray
-    cv2.imwrite(str(preview_dir / f"{stem}__00_input.png"), base)
+    cv2.imwrite(str(paths["input"]), base)
 
-    for i, stage in enumerate(session.stages, start=1):
+    for stage in session.stages:
         prev = session.preview(stage.name)
         if prev is not None:
             canvas = prev.rasterize(ctx_image)
-            fname = preview_dir / f"{stem}__{i:02d}_{stage.name}.png"
-            cv2.imwrite(str(fname), canvas)
+            cv2.imwrite(str(paths[stage.name]), canvas)
 
 
 # ---------------------------------------------------------------------------
@@ -412,11 +466,8 @@ def _cmd_process(args: argparse.Namespace) -> int:
     if format_id not in fmts or not fmts[format_id].get("write"):
         _die(2, f"unknown or non-writable format: {args.format!r}")
 
-    out_paths = _resolve_output(inputs, output_arg, format_id, force)
-    for op in out_paths:
-        _check_overwrite(op, force)
-
-    for inp, out in zip(inputs, out_paths, strict=True):
+    jobs = _plan_batch(inputs, output_arg, format_id, preview_dir, force)
+    for inp, out, previews in jobs:
         try:
             doc = _process_one(
                 inp,
@@ -428,7 +479,7 @@ def _cmd_process(args: argparse.Namespace) -> int:
                 roi=roi,
                 travel=travel,
                 config=config,
-                preview_dir=preview_dir,
+                previews=previews,
                 verbosity=verbosity,
                 quiet=quiet,
             )
@@ -572,7 +623,7 @@ def _build_parser() -> _Parser:
         metavar="OUT",
         help=(
             "Output file (single input) or directory (multiple inputs or "
-            "trailing slash)."
+            "trailing slash). Each input must have a distinct output name."
         ),
     )
     pp.add_argument(
@@ -652,7 +703,10 @@ def _build_parser() -> _Parser:
     pp.add_argument(
         "--force",
         action="store_true",
-        help="Overwrite existing output files.",
+        help=(
+            "Replace existing documents and previews. Output paths must still "
+            "be distinct from each other and from all inputs."
+        ),
     )
     pp.add_argument(
         "-v",

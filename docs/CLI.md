@@ -48,8 +48,17 @@ when an extension is unusual.
 - many inputs → `-o` **must be a directory**; each input → `DIR/<stem>.<ext>`.
 
 The output extension comes from the chosen format's first registered extension
-(e.g. `native-json` → `.perfora.json`). If a target file already exists, fail
-unless `--force`.
+(e.g. `native-json` → `.perfora.json`). The CLI checks all document and preview
+paths before decoding the first input or creating directories. A conflict
+returns exit code 2 and leaves any existing files untouched.
+
+For example, `a/roll.png` and `b/roll.tif` both map to `roll.perfora.json` and
+the same set of preview PNGs. Use distinct names or run separate commands
+with different output and preview directories. On Windows and macOS, names
+that differ only in case can also collide.
+
+`--force` allows replacing documents and previews from a previous run. It
+cannot make two outputs share a file or allow an output to replace an input.
 
 **Format (`--format ID`)** — a registered writer id; default `native-json`. Ids
 accept `-` and `_` interchangeably (`native_json` == `native-json`).

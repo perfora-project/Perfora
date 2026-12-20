@@ -19,6 +19,13 @@ pre-1.0, the public API may still change between minor versions.
   option names changed. `AGENTS.md` now documents the tone these files are
   written in, so it stays consistent.
 
+### Fixed
+
+- `perfora process` checks document and preview paths before starting a
+  batch. Two scans with the same base name could previously overwrite each
+  other's results. Conflicts now return exit code 2, even with `--force`.
+  Replacing existing preview PNGs requires `--force`, as for documents.
+
 ### Added
 
 - **Pull-request workflow.** All work now reaches `main` through a pull request;
