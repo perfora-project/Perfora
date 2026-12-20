@@ -7,6 +7,12 @@ pre-1.0, the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Fixed
+
+- Removing a note could transfer its lane warning to another note. Reviews
+  now follow the surviving notes, use the edited lengths and lanes, and
+  respect explicit note resolutions.
+
 ### Changed
 
 - **`CLAUDE.md` is now `AGENTS.md`.** The project contract is tool-agnostic, so

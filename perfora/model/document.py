@@ -84,7 +84,9 @@ class NoteEvent:
     u_start_mm, u_end_mm : float
         Leading and trailing edges of the perforation along ``u``, in mm.
     confidence : float
-        In ``[0, 1]``.
+        Score in ``[0, 1]`` based on the final length and the distance of
+        the holes from the lane centre. Manually assigned lanes incur no
+        distance penalty.
     pitch : int or None, optional
         MIDI note number. Intentionally **not** produced by the core path; a
         separate optional lane->pitch mapping fills it once a standard is known.

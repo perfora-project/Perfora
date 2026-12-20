@@ -94,12 +94,16 @@ mode; fix it by passing the true lane count with `--lanes N`.
 | `lane` | Which lane, counting from 0 across the roll. |
 | `v_center_mm` | Position **across** the roll. |
 | `u_start_mm`, `u_end_mm` | Where the note begins and ends **along** the roll, measured from the start. |
-| `confidence` | How sure perfora is about this note. |
+| `confidence` | A score based on the note's final length and how closely its holes line up with the lane. A manually chosen lane carries no penalty for misalignment. |
 | `pitch` | MIDI note number, when a lane→pitch mapping is known. `null` today — mapping lanes to pitches is on the roadmap, and depends on the roll standard. |
 
 The note's length is `u_end_mm - u_start_mm` (the Python model exposes it as
 `note.length_mm`). Notes aren't guaranteed to be sorted, so sort by `u_start_mm`
 if order matters to you.
+
+After a deletion, the remaining reviews and text links use the new positions
+in `notes`. Accepting a review leaves the note's confidence unchanged, so a
+low score can remain in the file after you've checked the note.
 
 Careful with the word *pitch*: `lane_model.pitch_mm` is a distance (lane
 spacing), `notes[].pitch` is a musical pitch. They're unrelated.
@@ -165,7 +169,7 @@ or a scan whose contrast is too low for detection.
 | `detected_not_recognized` | A text region was found and no backend read it (typically no OCR extra installed). |
 | `uncertain_scope` | Text could not be confidently assigned to a scope. |
 
-An empty queue means perfora was confident about everything it produced. A long
+An empty queue means there are no outstanding reviews. A long
 queue isn't a failure, it's the list of things a human should look at. Use
 `--review fail` in a batch script to exit non-zero when the queue isn't empty, so
 rolls that need attention don't slip past.

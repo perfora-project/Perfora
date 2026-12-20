@@ -78,8 +78,8 @@ review queue
   The list of results perfora was unsure about, each with a reason
   (`ambiguous_lane`, `short_or_noisy_note`, `low_ocr_confidence`, …) and a
   pointer to the note or text it concerns. Nothing uncertain is dropped
-  silently. An empty queue means perfora was confident about everything it
-  produced.
+  silently. Once you accept a note, its score stays in the document and
+  its flags leave the queue.
 
 scope
   What a piece of text on the roll refers to. `global_header` and

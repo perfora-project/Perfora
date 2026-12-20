@@ -663,6 +663,18 @@ results (including the review items those stages produced); `rerun_from` then
 recomputes only what changed. Fixing a lane pitch re-runs lanes → notes → text,
 never the whole image decode — interactive editing stays cheap.
 
+Note edits and `("note", ref_id)` resolutions use the order from note assembly.
+Added notes follow in order of addition. The stage leaves gaps for deletions
+until all edits are applied. It then numbers the surviving notes for the
+document and its review queue. The text stage associates labels with this
+final list.
+
+Changing `resolved_reviews` invalidates stages according to which lists have
+newly accepted or reopened items. A change confined to text reviews leaves
+note assembly cached. Pass a fresh set to keep this distinction. If a caller
+edits and resubmits the session's own set in place, the previous values are
+unavailable and the session reruns all stages that use resolutions.
+
 ---
 
 ## 13. Command-line interface (`perfora.cli`)

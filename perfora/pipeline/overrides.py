@@ -19,16 +19,23 @@ from typing import Any
 class NoteEdit:
     """A tagged correction to the assembled notes.
 
+    Each edit refers to the original note order. Removing a note leaves
+    later targets unchanged. Added notes get successive indices after the
+    assembled notes. A ``("note", ref_id)`` in ``Overrides.resolved_reviews``
+    accepts all flags for that index without changing the note's score.
+
     Parameters
     ----------
     op : str
         ``"add"``, ``"remove"`` or ``"move"``.
     ref_id : int or None
-        Index into ``RollDocument.notes`` for ``"remove"``/``"move"``.
+        Index before removals for ``"remove"`` or ``"move"``.
     lane : int or None
-        Target lane for ``"add"`` (or a new lane for ``"move"``).
+        Target lane for ``"add"`` or ``"move"``. Specifying the lane also
+        confirms it, even when it matches the measured assignment.
     u_start_mm, u_end_mm : float or None
-        New endpoints along ``u`` for ``"add"``/``"move"``.
+        New endpoints along ``u`` in mm. Changing only the endpoints keeps
+        any lane ambiguity. The final length contributes to confidence.
     """
 
     op: str

@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 # ctx fields reset to a non-empty default (lists); everything else resets to None.
 _LIST_FIELDS = frozenset({"holes", "notes", "texts"})
+_REVIEW_FIELDS = {"note": "notes", "text": "texts"}
 
 
 @dataclass(slots=True)
@@ -166,24 +167,43 @@ class Session:
         :class:`~perfora.pipeline.overrides.Overrides`. The earliest stage that
         declares it ``consumes`` one of the changed keys is invalidated (and the
         cursor moves back to it); if no stage consumes a key it is simply
-        recorded.
+        recorded. For ``resolved_reviews``, only the affected lists and
+        downstream stages need to run again.
         """
         valid = {f.name for f in dataclasses.fields(Overrides)}
+        review_fields: set[str] | None = None
         for key, value in changes.items():
             if key not in valid:
                 raise PerforaError(
                     f"unknown override {key!r}; valid keys: {sorted(valid)}"
                 )
+            if key == "resolved_reviews":
+                previous = self.ctx.overrides.resolved_reviews
+                updated = set(value)
+                # If the caller edited the set in place, we can't tell which
+                # items changed. In that case rerun all consumers of this key.
+                if value is not previous:
+                    review_fields = {
+                        _REVIEW_FIELDS[kind]
+                        for kind, _ in previous ^ updated
+                        if kind in _REVIEW_FIELDS
+                    }
+                value = updated
             setattr(self.ctx.overrides, key, value)
 
         changed = set(changes)
-        affected = [
-            i
-            for i, st in enumerate(self.stages)
-            if changed & set(getattr(st, "consumes", ()))
-        ]
-        if affected:
-            self.invalidate_from(self.stages[min(affected)].name)
+        for stage in self.stages:
+            keys = changed.intersection(getattr(stage, "consumes", ()))
+            if not keys:
+                continue
+            if keys == {"resolved_reviews"} and review_fields is not None:
+                outputs = set(getattr(stage, "produces", ())).intersection(
+                    _REVIEW_FIELDS.values()
+                )
+                if outputs and outputs.isdisjoint(review_fields):
+                    continue
+            self.invalidate_from(stage.name)
+            break
 
     def invalidate_from(self, stage: str) -> None:
         """Drop results from ``stage`` onward and move the cursor back to it."""

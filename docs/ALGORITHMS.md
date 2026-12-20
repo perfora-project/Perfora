@@ -212,20 +212,17 @@ If `v0` drift across windows exceeds a fraction of pitch, store the linear
 ### 4.5 Assign holes to lanes
 
 ```
-function assign(holes, lane_model, config):
+function assign(holes, lane_model):
+    groups = {}
     for h in holes:
         v_mm = to_mm_v(h.centroid_px.col)
         lane, residual = lane_model.nearest_lane(v_mm, at_u=to_mm_u(h.centroid_px.row))
-        if abs(residual) <= config.lane_tol_frac * lane_model.pitch_mm:
-            h.lane = lane
-        else:
-            h.lane = lane                                  # tentative
-            review.add(AMBIGUOUS_LANE, ref=h, conf=1 - residual/(0.5*pitch))
+        groups[lane].append((h, residual))
+    return groups
 ```
 
-Holes landing between two lane centres (residual near half a pitch) are assigned
-to the nearest but flagged for review. This is exactly the "uncertain box"
-behaviour, applied to holes.
+Each hole goes to the nearest lane. Keep its signed distance from the centre
+so the review can point to the assembled note in the final document.
 
 ---
 
@@ -236,34 +233,39 @@ run; chain-perforated rolls (a sustained note rendered as a dotted column of
 holes) need small gaps bridged.
 
 ```
-function assemble_notes(holes_by_lane, lane_model, calibration, config):
-    notes = []
-    for lane, hs in holes_by_lane.items():
-        hs = sort_by_u(hs)
-        runs = []
-        cur  = None
-        for h in hs:
+function assemble_notes(holes_by_lane, lane_model, config, overrides):
+    assembled = []
+    for lane in sorted(holes_by_lane):
+        cur = None
+        for h, residual in sort_by_u(holes_by_lane[lane]):
             u0, u1 = to_mm_u(h.bbox.row_min), to_mm_u(h.bbox.row_max)
-            if cur is None:
-                cur = [u0, u1]
-            elif u0 - cur[1] <= config.bridge_gap_mm:      # bridge small gaps
-                cur[1] = max(cur[1], u1)
+            if cur is None or u0 - cur.u_end_mm > config.bridge_gap_mm:
+                cur = Run(lane, u0, u1)
+                assembled.append(cur)
             else:
-                runs.append(cur); cur = [u0, u1]
-        if cur: runs.append(cur)
-        for (u_start, u_end) in runs:
-            conf = note_confidence(u_start, u_end, lane_model, holes)
-            note = NoteEvent(lane, lane_model.v_center(lane), u_start, u_end, conf)
-            notes.append(note)
-            if note.length_mm < config.min_note_len_mm or conf < config.note_conf_min:
-                review.add(SHORT_OR_NOISY_NOTE, ref=note, conf=conf)
+                cur.u_end_mm = max(cur.u_end_mm, u1)
+            cur.residuals_mm.append(residual)
+
+    apply_note_edits(assembled, overrides.note_edits)
+    notes = []
+    for original_id, run in enumerate(assembled):
+        if run is None: continue
+        note = score_and_build_note(run, lane_model, config)
+        idx = len(notes)
+        notes.append(note)
+        if ("note", original_id) in overrides.resolved_reviews: continue
+        if any_hole_outside_lane_tolerance(run, lane_model, config):
+            review.add(AMBIGUOUS_LANE, ref=idx, conf=note.confidence)
+        if note.length_mm < config.min_note_len_mm or note.confidence < config.note_conf_min:
+            review.add(SHORT_OR_NOISY_NOTE, ref=idx, conf=note.confidence)
     return notes
 ```
 
-`bridge_gap_mm` defaults to a small fraction of pitch; expose it because chain
-perforation spacing varies. Note confidence combines: edge sharpness of the run
-endpoints, how cleanly the holes sat on the lane centre, and run-length
-plausibility.
+Each run keeps the distances of its holes from the lane centre. Changing an
+endpoint updates the length part of the confidence score. Supplying a lane
+confirms the placement, so the original distances no longer penalize the
+score or trigger a lane warning. The length check still applies to manually
+placed notes.
 
 Lane → MIDI pitch mapping is **out of scope here**. If a standard is later
 guessed/supplied, a separate optional pass fills `NoteEvent.pitch`.
@@ -365,13 +367,15 @@ top, never required for association.
 
 ## 8. Confidence & review rules (review/queue.py)
 
-A single place builds `ReviewItem`s so thresholds stay consistent:
+The stages use these thresholds when building `ReviewItem`s.
 
 - **Text:** `confidence < config.ocr_conf_min` → `LOW_OCR_CONFIDENCE`; a box with
   no recognizer output → `DETECTED_NOT_RECOGNIZED`; handwriting almost always
   lands here more than print — that is expected and is the point of the queue.
-- **Lanes:** residual > half-tolerance → `AMBIGUOUS_LANE`.
-- **Notes:** below min length or low endpoint sharpness → `SHORT_OR_NOISY_NOTE`.
+- **Lanes:** any absolute residual above `config.lane_tol_frac * pitch_mm`
+  → `AMBIGUOUS_LANE`.
+- **Notes:** length below `config.min_note_len_mm` or confidence below
+  `config.note_conf_min` → `SHORT_OR_NOISY_NOTE`.
 - **Scope:** box within `config.scope_edge_mm` of a band boundary →
   `UNCERTAIN_SCOPE`.
 

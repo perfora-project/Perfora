@@ -537,6 +537,33 @@ Thresholds live in a single `perfora.config.Config`; pass one to
 [Configuration](#configuration---config)). The full API is documented at
 [perfora.readthedocs.io](https://perfora.readthedocs.io/en/latest/api.html).
 
+#### Correcting notes
+
+Use `NoteEdit` to add, remove or move notes. For example, if the first note
+is a speck of dirt and the second ends at 42 mm, you can correct both in
+one pass.
+
+```python
+from perfora.pipeline import NoteEdit
+
+s.apply_override(
+    note_edits=[
+        NoteEdit("remove", ref_id=0),
+        NoteEdit("move", ref_id=1, u_end_mm=42.0),
+    ]
+)
+doc = s.run_all()
+```
+
+Both edits use the original note numbers. The second note becomes
+`doc.notes[0]`. Perfora recalculates its confidence and text links from
+the edited note. To confirm or correct its lane, include the `lane`
+argument in the move.
+
+To accept all flags on that second note without changing its score, use
+`s.apply_override(resolved_reviews={("note", 1)})` and run `s.run_all()`
+again. The resolution uses the same original index as the edit.
+
 ---
 
 ## Troubleshooting
