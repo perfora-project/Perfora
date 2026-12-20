@@ -131,6 +131,21 @@ def test_engine_recognizes_and_flags_low_confidence() -> None:
     assert any(x.reason is ReviewReason.LOW_OCR_CONFIDENCE for x in reviews2)
 
 
+def test_confident_ocr_can_still_need_review() -> None:
+    # The first box ends just inside the header, the second is mid-roll.
+    img = _roll_image()
+    det = FakeDetector([DetBox((280, 110, 40, 25)), DetBox((280, 500, 40, 25))])
+    engine = TextEngine(det, [FakeRecognizer("FORTE", 0.9)])
+    texts, reviews = engine.run(img, LANE_MODEL, [], Config())
+    assert [r.reason for r in reviews] == [ReviewReason.UNCERTAIN_SCOPE]
+    assert [t.needs_review for t in texts] == [True, False]
+
+    empty = TextEngine(det, [FakeRecognizer("", 0.9)])
+    texts, reviews = empty.run(img, LANE_MODEL, [], Config())
+    assert texts[1].needs_review
+    assert reviews[-1].reason is ReviewReason.DETECTED_NOT_RECOGNIZED
+
+
 def test_review_queue_dedupe_and_thresholds() -> None:
     cfg = Config()
     from perfora.model.document import TextRegion
@@ -140,7 +155,9 @@ def test_review_queue_dedupe_and_thresholds() -> None:
     clean = TextRegion("OK", bb, tl, TextKind.PRINTED, 0.9, "x", False)
     low = TextRegion("o", bb, tl, TextKind.PRINTED, 0.1, "x", True)
     undetected = TextRegion("", bb, tl, TextKind.UNKNOWN, 0.0, "", True)
+    corrected = TextRegion("OK", bb, tl, TextKind.PRINTED, 0.1, "user", False)
     assert text_review_item(0, clean, cfg) is None
+    assert text_review_item(0, corrected, cfg) is None
     assert text_review_item(1, low, cfg).reason is ReviewReason.LOW_OCR_CONFIDENCE
     assert (
         text_review_item(2, undetected, cfg).reason

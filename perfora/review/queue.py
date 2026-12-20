@@ -23,7 +23,8 @@ def text_review_item(
     """Return a review item for a text region, or ``None`` if it is clean.
 
     A detected-but-unrecognized box yields ``DETECTED_NOT_RECOGNIZED``; an
-    under-threshold recognition yields ``LOW_OCR_CONFIDENCE``.
+    under-threshold recognition yields ``LOW_OCR_CONFIDENCE``. A manual
+    transcription keeps the original OCR score but bypasses its threshold.
     """
     if region.recognized_by == "" or region.text == "":
         return ReviewItem(
@@ -33,7 +34,7 @@ def text_review_item(
             confidence=region.confidence,
             message="text detected but not recognized (no backend or empty)",
         )
-    if region.confidence < config.ocr_conf_min:
+    if region.recognized_by != "user" and region.confidence < config.ocr_conf_min:
         return ReviewItem(
             reason=ReviewReason.LOW_OCR_CONFIDENCE,
             ref_kind="text",

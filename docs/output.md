@@ -126,10 +126,10 @@ spacing), `notes[].pitch` is a musical pitch. They're unrelated.
 | `bbox_mm` | The region's box in millimetres: `u0`/`u1` along the roll, `v0`/`v1` across it. |
 | `scope` | What the text refers to: `global_header`, `global_footer`, `global_margin`, or `timeline`. |
 | `kind` | `printed`, `handwritten`, or `unknown`. |
-| `confidence` | Recognition confidence. |
-| `recognized_by` | Which backend read it (`""` when only detected). |
-| `needs_review` | `true` when it was not read, or read with low confidence. |
-| `associated_note_ids` | For `timeline` text: indices into `notes` of the notes this text sits beside. This is how a handwritten "louder" is tied to the passage it marks. |
+| `confidence` | Original recognition score, preserved if you retype the text. Manually added boxes start at `1.0`. |
+| `recognized_by` | Backend name, `""` for detection only, or `"user"` for text you added or retyped. |
+| `needs_review` | `true` while the queue has an open question about the wording or scope of this region. |
+| `associated_note_ids` | Indices into `notes` for the passage marked by `timeline` text. Empty for headers, footers and margins. |
 | `category` | A shallow guess: `title`, `composer`, `arranger`, `dynamic`, `annotation`, or absent. |
 
 An empty `texts` list means no text regions were detected: either a plain roll,
@@ -165,8 +165,9 @@ or a scan whose contrast is too low for detection.
 | `detected_not_recognized` | A text region was found and no backend read it (typically no OCR extra installed). |
 | `uncertain_scope` | Text could not be confidently assigned to a scope. |
 
-An empty queue means perfora was confident about everything it produced. A long
-queue isn't a failure, it's the list of things a human should look at. Use
+An empty queue means there's nothing left to check. Retyping a word can still
+leave a question about its scope. If you remove a box, the queue drops its
+reviews and updates the indices of the boxes that follow it. Use
 `--review fail` in a batch script to exit non-zero when the queue isn't empty, so
 rolls that need attention don't slip past.
 

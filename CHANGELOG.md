@@ -32,6 +32,13 @@ pre-1.0, the public API may still change between minor versions.
   request once the CI workflow has succeeded for that commit. Major updates
   still wait for a human.
 
+### Fixed
+
+- Manual text edits now update the review queue and note links. Retyping
+  clears the OCR flag, and setting the scope clears the scope flag. Removing
+  a box keeps reviews attached to the surviving boxes. The text preview also
+  respects explicit review resolutions.
+
 ## [0.1.0] — 2026-07-26
 
 The first release: the full scan/video → notes → text pipeline, its native

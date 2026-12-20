@@ -42,13 +42,18 @@ class NoteEdit:
 class TextEdit:
     """A tagged correction to a detected/recognized text region.
 
+    A nonempty transcription clears recognition reviews. Setting the scope
+    clears a scope review and updates the links to notes. Changing the kind
+    leaves both reviews and links alone.
+
     Parameters
     ----------
     op : str
         ``"set_text"``, ``"set_scope"``, ``"set_kind"``, ``"add"`` or
         ``"remove"``.
     ref_id : int or None
-        Index into ``RollDocument.texts`` for edits to an existing region.
+        Index before any removals in this edit list. Added regions take
+        successive indices after the detected regions.
     text : str or None
         New string for ``"set_text"``/``"add"``.
     scope : str or None
@@ -71,7 +76,11 @@ class TextEdit:
 
 @dataclass(slots=True)
 class Overrides:
-    """All the user-supplied corrections a session may carry."""
+    """All the user-supplied corrections a session may carry.
+
+    A ``("text", ref_id)`` entry in ``resolved_reviews`` accepts all outstanding
+    reviews for that region. It uses the same index as :class:`TextEdit`.
+    """
 
     # geometry / source
     page_corners_px: list[tuple[float, float]] | None = None

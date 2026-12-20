@@ -361,6 +361,10 @@ in that `u`-range — answering "which notes were meant to be played louder".
 Optional `category` tagging (e.g. recognizing dynamic words) is a thin lookup on
 top, never required for association.
 
+The text stage applies the same overlap test to manually added timeline boxes
+and boxes moved to the timeline. Moving a box to any global scope clears its
+note links.
+
 ---
 
 ## 8. Confidence & review rules (review/queue.py)
@@ -374,6 +378,12 @@ A single place builds `ReviewItem`s so thresholds stay consistent:
 - **Notes:** below min length or low endpoint sharpness → `SHORT_OR_NOISY_NOTE`.
 - **Scope:** box within `config.scope_edge_mm` of a band boundary →
   `UNCERTAIN_SCOPE`.
+
+Retyping a region clears its recognition flag. A blank reading, including on
+a manually added box, gets `DETECTED_NOT_RECOGNIZED`. Setting the scope, even
+to confirm the existing value, clears `UNCERTAIN_SCOPE`. Changing the kind leaves
+both checks open if they were flagged. An explicit text resolution clears all
+flags for that region.
 
 De-duplicate by `(reason, ref_kind, ref_id)`. Items carry the bbox-bearing
 reference so a future UI can render and fix them directly. The pipeline never

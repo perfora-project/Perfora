@@ -77,9 +77,9 @@ confidence
 review queue
   The list of results perfora was unsure about, each with a reason
   (`ambiguous_lane`, `short_or_noisy_note`, `low_ocr_confidence`, …) and a
-  pointer to the note or text it concerns. Nothing uncertain is dropped
-  silently. An empty queue means perfora was confident about everything it
-  produced.
+  pointer to the note or text it concerns. A text box can have separate
+  questions about its wording and its scope. An empty queue means there
+  are no outstanding questions.
 
 scope
   What a piece of text on the roll refers to. `global_header` and

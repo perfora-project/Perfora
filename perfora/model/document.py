@@ -148,14 +148,15 @@ class TextRegion:
     kind : TextKind
         Printed/handwritten/unknown.
     confidence : float
-        Recognition confidence in ``[0, 1]``.
+        Recognition confidence in ``[0, 1]``. Retyping preserves the original
+        score. Manually added regions start at ``1.0``.
     recognized_by : str
-        Backend id, e.g. ``"tesseract"`` or ``"trocr"`` (``""`` if detect-only).
+        Backend id, ``""`` if detect-only, or ``"user"`` for manual input.
     needs_review : bool
-        ``True`` when confidence is below threshold *or* the region was detected
-        but not recognized.
+        ``True`` while a recognition or scope review remains open for this region.
     associated_note_ids : tuple[int, ...], optional
-        For ``TIMELINE`` scope, indices into :attr:`RollDocument.notes`.
+        For ``TIMELINE`` scope, indices into :attr:`RollDocument.notes`. Empty
+        for all global scopes.
     category : str or None, optional
         Shallow guess: title/composer/arranger/dynamic/annotation.
     """

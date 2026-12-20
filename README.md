@@ -532,6 +532,28 @@ s.rerun_from("lanes")          # recomputes lanes -> notes -> text, not the deco
 doc = s.ctx.to_document()
 ```
 
+To correct a reading, pass a list of edits to the same session. For example,
+if the first box contains the title at the top of the roll, you can set both
+the wording and the scope.
+
+```python
+from perfora.pipeline.overrides import TextEdit
+
+if doc.texts:
+    s.apply_override(text_edits=[
+        TextEdit(op="set_text", ref_id=0, text="The Entertainer"),
+        TextEdit(op="set_scope", ref_id=0, scope="global_header"),
+    ])
+    doc = s.run_all()
+```
+
+Retyping clears the OCR review unless you leave the text blank. Setting
+the scope clears any scope review and updates the note links. Only
+`timeline` text can link to notes. To accept the first box as it stands, use
+`s.apply_override(resolved_reviews={("text", 0)})` and run `s.run_all()`.
+Edits and resolutions use the original box indices. Removing a box renumbers
+the remaining references in the output queue.
+
 Thresholds live in a single `perfora.config.Config`; pass one to
 `process(..., config=...)` or use `--config file.json` on the command line (see
 [Configuration](#configuration---config)). The full API is documented at

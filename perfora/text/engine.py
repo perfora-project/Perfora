@@ -8,6 +8,7 @@ detection alone is useful to a UI even with no OCR extras installed.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from perfora.model.document import TextKind, TextRegion, TextScope
@@ -112,7 +113,6 @@ class TextEngine:
                 if scope == TextScope.TIMELINE
                 else ()
             )
-            needs_review = rid == "" or conf < config.ocr_conf_min
             region = TextRegion(
                 text=text,
                 bbox_mm=bbox_mm,
@@ -120,16 +120,16 @@ class TextEngine:
                 kind=box.kind_hint,
                 confidence=conf,
                 recognized_by=rid,
-                needs_review=needs_review,
+                needs_review=uncertain,
                 associated_note_ids=associated,
             )
             idx = len(texts)
-            texts.append(region)
-
             item = text_review_item(idx, region, config)
             if item is not None:
                 reviews.append(item)
+                region = replace(region, needs_review=True)
             if uncertain:
                 reviews.append(scope_review_item(idx, region))
+            texts.append(region)
 
         return texts, dedupe(reviews)

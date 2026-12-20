@@ -201,8 +201,8 @@ class TextRegion:
     scope: TextScope
     kind: TextKind
     confidence: float                  # recognition confidence [0,1]
-    recognized_by: str                 # backend id, e.g. "tesseract" | "trocr"
-    needs_review: bool                 # confidence < threshold OR detector-only
+    recognized_by: str                 # backend id, "" (detected only) or "user"
+    needs_review: bool                 # open recognition or scope review
     # For TIMELINE scope, the notes this text annotates (by index into RollDocument.notes):
     associated_note_ids: tuple[int, ...] = ()
     # Optional shallow category guess (title/composer/arranger/dynamic/annotation):
@@ -389,7 +389,7 @@ class TextEngine:
             ) -> tuple[list[TextRegion], list[ReviewItem]]:
         # detect -> for each box: crop, recognize (route by kind), convert px->mm,
         # classify scope (scope.py), associate if TIMELINE (associate.py),
-        # set needs_review by confidence threshold, build review items.
+        # build review items, flag any region with an open review.
 ```
 
 Default offline wiring (all optional, chosen by what is installed):
@@ -594,8 +594,14 @@ OCR `text`, add / remove a box, reassign `scope`, set `kind`). Each stage reads
 the overrides that concern it: `ImageSource` uses `page_corners_px` instead of
 auto-detecting corners; `LaneFinding` treats `lane_pitch_mm` as fixed (or a strong
 prior) and skips/narrows the search; `NoteAssembly` applies `note_edits`; the text
-stage applies `text_edits`. Overrides live in the context, so they serialize with
-the session and round-trip.
+stage applies `text_edits` and text entries in `resolved_reviews`. Overrides live
+in the context, so they serialize with the session and round-trip.
+
+Text edits and `("text", ref_id)` resolutions target the original detection
+order. Added boxes get indices after the detections, in order of addition.
+The stage leaves gaps for removals until it has applied the whole list. It
+then drops those boxes and rewrites each remaining review's `ref_id` to index
+the final `RollDocument.texts`.
 
 ### 12.3 Previews — render-agnostic
 

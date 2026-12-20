@@ -1,23 +1,25 @@
 """Text stage: orchestrate detect -> recognize -> scope -> associate (§6) + edits.
 
 Runs a :class:`~perfora.text.engine.TextEngine` (the default offline engine when
-none is supplied), writes the resulting regions and review items into the
-context, and applies any user ``text_edits``.
+none is supplied) and applies user edits before publishing regions and reviews.
 """
 
 from __future__ import annotations
 
-import dataclasses
+from collections import defaultdict
+from dataclasses import replace
 from typing import TYPE_CHECKING, ClassVar
 
-from perfora.model.document import TextKind, TextRegion, TextScope
+from perfora.model.document import ReviewReason, TextKind, TextRegion, TextScope
 from perfora.model.geometry import BBox
 from perfora.pipeline.preview import Overlay, StagePreview
 from perfora.pipeline.stages.base import InteractionField
+from perfora.review.queue import text_review_item
+from perfora.text.associate import associate
 
 if TYPE_CHECKING:
+    from perfora.model.document import ReviewItem
     from perfora.pipeline.context import PipelineContext
-    from perfora.pipeline.overrides import TextEdit
     from perfora.text.engine import TextEngine
 
 __all__ = ["TextStage"]
@@ -27,7 +29,7 @@ class TextStage:
     """Detect/recognize/scope/associate text and apply user text edits."""
 
     name: str = "text"
-    consumes: ClassVar[tuple[str, ...]] = ("text_edits",)
+    consumes: ClassVar[tuple[str, ...]] = ("text_edits", "resolved_reviews")
     produces: ClassVar[tuple[str, ...]] = ("texts",)
 
     def __init__(self, engine: TextEngine | None = None) -> None:
@@ -41,15 +43,18 @@ class TextStage:
         return self._engine
 
     def run(self, ctx: PipelineContext) -> None:
-        """Populate ``ctx.texts`` and append text review items; apply edits."""
+        """Update text regions, note associations and outstanding text reviews."""
         if ctx.lane_model is None:
             return
         engine = self._get_engine()
         texts, reviews = engine.run(
             ctx.image, ctx.lane_model, ctx.notes, ctx.config
         )
-        texts = _apply_text_edits(texts, ctx.overrides.text_edits)
+        if ctx.overrides.text_edits or ctx.overrides.resolved_reviews:
+            texts, reviews = _apply_text_edits(texts, reviews, ctx)
         ctx.texts = texts
+        # Direct stage reruns don't go through Session.invalidate_from().
+        ctx.review = [item for item in ctx.review if item.ref_kind != "text"]
         ctx.review.extend(reviews)
 
     # -- preview / interaction ------------------------------------------- #
@@ -94,11 +99,15 @@ class TextStage:
 
 
 def _apply_text_edits(
-    texts: list[TextRegion], edits: list[TextEdit]
-) -> list[TextRegion]:
-    """Apply set_text/set_scope/set_kind/add/remove edits, return the new list."""
+    texts: list[TextRegion], reviews: list[ReviewItem], ctx: PipelineContext
+) -> tuple[list[TextRegion], list[ReviewItem]]:
+    """Keep edit targets stable until all edits and resolutions are applied."""
+    pending: dict[int, dict[ReviewReason, ReviewItem]] = defaultdict(dict)
+    for item in reviews:
+        pending[item.ref_id][item.reason] = item
+
     result: list[TextRegion | None] = list(texts)
-    for e in edits:
+    for e in ctx.overrides.text_edits:
         if e.op == "add":
             bbox = BBox(*e.bbox_mm) if e.bbox_mm is not None else BBox(0, 0, 0, 0)
             result.append(
@@ -121,11 +130,40 @@ def _apply_text_edits(
         if e.op == "remove":
             result[e.ref_id] = None
         elif e.op == "set_text":
-            result[e.ref_id] = dataclasses.replace(
-                old, text=e.text or "", recognized_by="user", needs_review=False
-            )
+            result[e.ref_id] = replace(old, text=e.text or "", recognized_by="user")
         elif e.op == "set_scope" and e.scope is not None:
-            result[e.ref_id] = dataclasses.replace(old, scope=TextScope(e.scope))
+            result[e.ref_id] = replace(old, scope=TextScope(e.scope))
+            pending[e.ref_id].pop(ReviewReason.UNCERTAIN_SCOPE, None)
         elif e.op == "set_kind" and e.kind is not None:
-            result[e.ref_id] = dataclasses.replace(old, kind=TextKind(e.kind))
-    return [t for t in result if t is not None]
+            result[e.ref_id] = replace(old, kind=TextKind(e.kind))
+
+    final: list[TextRegion] = []
+    remaining: list[ReviewItem] = []
+    for i, region in enumerate(result):
+        if region is None:
+            continue
+        links = region.associated_note_ids
+        if i >= len(texts) or region.scope != texts[i].scope:
+            links = (
+                associate(region.bbox_mm, ctx.notes, ctx.config)
+                if region.scope == TextScope.TIMELINE
+                else ()
+            )
+
+        items = pending[i]
+        if ("text", i) in ctx.overrides.resolved_reviews:
+            items.clear()
+        elif region.recognized_by == "user":
+            # A blank transcription still needs a reading, even on a new box.
+            items.pop(ReviewReason.DETECTED_NOT_RECOGNIZED, None)
+            items.pop(ReviewReason.LOW_OCR_CONFIDENCE, None)
+            reading = text_review_item(i, region, ctx.config)
+            if reading is not None:
+                items[reading.reason] = reading
+
+        new_id = len(final)
+        remaining.extend(replace(item, ref_id=new_id) for item in items.values())
+        final.append(
+            replace(region, associated_note_ids=links, needs_review=bool(items))
+        )
+    return final, remaining
