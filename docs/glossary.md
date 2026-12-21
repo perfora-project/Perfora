@@ -23,13 +23,20 @@ lane
   One channel across the width of the roll, corresponding to one key (or one
   control function) of the instrument. Lane numbering starts at 0 and increases
   with {term}`v`, i.e. across the roll. A lane with no perforations is silent,
-  but still exists in the {term}`lane model`.
+  but still exists in the {term}`lane model`. By default the first used lane
+  is lane 0. If you know the position of lane 0, set `lane_v0_mm` in a session
+  to keep the numbers of silent lanes at the start of the grid.
 
 lane pitch
   The centre-to-centre distance between neighbouring lanes, in millimetres. Get
   the pitch right and every note lands in the right lane, so it's the
   measurement everything else depends on. Roll standards use different pitches,
   so perfora measures it instead of assuming one.
+
+ambiguous pitch
+  Two lane spacings fit the same holes about equally well. For instance, holes
+  6 mm apart could be on adjacent lanes or on every other lane of a 3 mm grid.
+  An `ambiguous_pitch` review covers the whole {term}`lane model`.
 
 lane model
   The measured description of the lane grid: the pitch, the position of lane 0
@@ -64,11 +71,19 @@ deskew
   edge lines up with the {term}`u` axis. perfora finds the roll against its
   background, straightens it, and crops to it, before anything else happens.
 
+curvature correction
+  Following a sideways bend in the paper so that a note stays in the same
+  {term}`lane` along the roll. perfora checks whether the holes follow both
+  paper edges before applying the correction.
+
 binarization
   Reducing the image to two values — "this is a perforation" and "this is not" —
   as the first step of detection. `binarization_mode` controls whether
   perforations appear bright (a scanner bed showing through) or dark (a dark
-  backing behind the roll); `auto` decides for itself.
+  backing behind the roll). `auto` checks whether one threshold separates
+  holes from paper and whether it mistakes a margin for holes. If either
+  check fails, it compares holes with nearby paper. `adaptive` always
+  uses that local comparison.
 
 confidence
   A number from 0 to 1 saying how sure perfora is about a result. Anything below
@@ -77,9 +92,9 @@ confidence
 review queue
   The list of results perfora was unsure about, each with a reason
   (`ambiguous_lane`, `short_or_noisy_note`, `low_ocr_confidence`, …) and a
-  pointer to the note or text it concerns. Nothing uncertain is dropped
-  silently. An empty queue means perfora was confident about everything it
-  produced.
+  pointer to the note, text or lane model it concerns. Accepting the lane
+  grid clears its flag and leaves its confidence score unchanged. An empty
+  queue means there are no outstanding questions.
 
 scope
   What a piece of text on the roll refers to. `global_header` and

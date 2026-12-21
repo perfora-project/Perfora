@@ -71,6 +71,17 @@ def test_estimate_and_comb_fit_clean() -> None:
     assert abs(v0_rec - v0) < pitch
 
 
+def test_fallback_rejects_a_double_period_with_opposing_peak_phases() -> None:
+    # The autocorrelation peaks at 17 px. Even and odd peaks nearly cancel
+    # at that period, but a phase midway between them can pass the old
+    # quarter-period tolerance for every peak.
+    pitch = 8.5078125
+    d = make_profile(pitch, 0.3125 * pitch, noise=0.0625, seed=0)
+    estimate, _, _ = estimate_pitch(d, **_BAND)
+    refined, _ = comb_fit(d, estimate)
+    assert abs(refined - pitch) / pitch < 0.03
+
+
 @settings(max_examples=60, deadline=None)
 @given(
     pitch=st.floats(min_value=5.0, max_value=35.0),

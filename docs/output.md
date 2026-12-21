@@ -56,10 +56,10 @@ proportions are still correct; the absolute millimetre scale isn't.
 
 ```json
 "lane_model": {
-  "pitch_mm": 2.997395384615384,
-  "v0_mm": 6.042855384615385,
+  "pitch_mm": 2.999935384615385,
+  "v0_mm": 6.0834953846153725,
   "n_lanes": 25,
-  "confidence": 0.9965689573307395,
+  "confidence": 0.9983874401574255,
   "method": "comb-fit"
 }
 ```
@@ -67,24 +67,24 @@ proportions are still correct; the absolute millimetre scale isn't.
 | Field | Meaning |
 |---|---|
 | `pitch_mm` | Centre-to-centre distance between neighbouring lanes. Everything downstream depends on this one. |
-| `v0_mm` | Where lane 0 sits across the roll. |
-| `n_lanes` | How many lanes the grid has (silent lanes included). |
+| `v0_mm` | Centre of lane 0 across the roll in mm at `u = 0`. A session's `lane_v0_mm` fixes this position even if the lane is silent. |
+| `n_lanes` | Number of lanes in the grid. An automatic count ends at the last used lane. |
 | `confidence` | How well the grid fits the holes that were found. |
-| `method` | How it was obtained: `comb-fit` (measured from the holes) or `fixed-count` (you supplied `--lanes N`, treated as ground truth). |
+| `method` | How the grid was found, e.g. `comb-fit` for measured spacing, `fixed-count` for a known count or `override` for a supplied pitch. |
 
-This roll was measured at 2.9974 mm and was generated at exactly 3.0 mm. A pitch
-that comes out exactly double or half what you expect is the classic failure
-mode; fix it by passing the true lane count with `--lanes N`.
+This roll was measured at 2.9999 mm and was generated at exactly 3.0 mm.
+When two spacings are plausible, the grid confidence is at most 0.5. Accepting
+the grid clears its review and leaves the confidence unchanged.
 
 ## `notes` — one entry per note
 
 ```json
 {
   "lane": 0,
-  "v_center_mm": 6.042855384615385,
+  "v_center_mm": 6.0834953846153725,
   "u_start_mm": 30.05666666666667,
   "u_end_mm": 36.068,
-  "confidence": 0.9825456515978961,
+  "confidence": 0.9920422401204718,
   "pitch": null
 }
 ```
@@ -92,10 +92,15 @@ mode; fix it by passing the true lane count with `--lanes N`.
 | Field | Meaning |
 |---|---|
 | `lane` | Which lane, counting from 0 across the roll. |
-| `v_center_mm` | Position **across** the roll. |
+| `v_center_mm` | Centre of the note's lane **across** the roll, in the straightened lane grid. |
 | `u_start_mm`, `u_end_mm` | Where the note begins and ends **along** the roll, measured from the start. |
 | `confidence` | How sure perfora is about this note. |
 | `pitch` | MIDI note number, when a lane→pitch mapping is known. `null` today — mapping lanes to pitches is on the roadmap, and depends on the roll standard. |
+
+On a curved scan the same lane can appear at different positions across the
+image. The note keeps one `v_center_mm` along its length. Text boxes stay in
+the scanned image's coordinates. The lane preview shows where the grid
+falls on the scan.
 
 The note's length is `u_end_mm - u_start_mm` (the Python model exposes it as
 `note.length_mm`). Notes aren't guaranteed to be sorted, so sort by `u_start_mm`
@@ -151,14 +156,15 @@ or a scan whose contrast is too low for detection.
 | Field | Meaning |
 |---|---|
 | `reason` | Why it was queued (see the table below). |
-| `ref_kind` | `"note"` or `"text"` — which list `ref_id` points into. |
-| `ref_id` | Index into `notes` or `texts`. |
+| `ref_kind` | `"note"`, `"text"` or `"lane_model"` for the whole grid. |
+| `ref_id` | Index into `notes` or `texts`, or `0` for the grid. |
 | `confidence` | The confidence that triggered the flag. |
 | `message` | A human-readable explanation. |
 | `suggestions` | Alternatives, e.g. other possible OCR readings. |
 
 | `reason` | What it means |
 |---|---|
+| `ambiguous_pitch` | Half or twice the measured spacing also looks plausible. The message gives both values in mm. Check the grid against another part of the roll or supply the known lane count. |
 | `ambiguous_lane` | A perforation sits between two lane centres. Usually a sign the lane pitch or the grid position is slightly off. |
 | `short_or_noisy_note` | A note shorter than `min_note_len_mm`, or with low confidence. Often dirt, a pinhole, or a tear. |
 | `low_ocr_confidence` | Text was read, but the backend was not confident. |

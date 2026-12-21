@@ -10,6 +10,7 @@ added to the review queue. User ``note_edits`` are applied last.
 
 from __future__ import annotations
 
+from math import ceil
 from typing import TYPE_CHECKING, ClassVar
 
 from perfora.model.document import NoteEvent, ReviewItem, ReviewReason
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from perfora.config import Config
     from perfora.model.document import LaneModel
     from perfora.pipeline.context import PipelineContext
+    from perfora.pipeline.curvature import PaperCurve
     from perfora.pipeline.overrides import NoteEdit
     from perfora.pipeline.stages.holes import Hole
 
@@ -32,16 +34,23 @@ def _group_by_lane(
     mm_v: float,
     mm_u: float,
     skew_mm: float,
+    curve: PaperCurve | None = None,
 ) -> dict[int, list[tuple[Hole, float]]]:
     """Group holes by nearest lane, carrying each hole's signed residual (mm).
 
     ``skew_mm`` is the measured lane drift (v per u, mm/mm): the hole's column is
     corrected by ``skew_mm * u`` before assignment so a long roll's residual
-    skew does not push end-of-roll notes into the wrong lane.
+    skew does not push end-of-roll notes into the wrong lane. When present,
+    ``curve`` maps both the bend and that residual skew into the lane frame.
     """
     groups: dict[int, list[tuple[Hole, float]]] = {}
     for h in holes:
-        v_mm = h.centroid_px[1] * mm_v - skew_mm * (h.centroid_px[0] * mm_u)
+        u_mm = h.centroid_px[0] * mm_u
+        v_mm = h.centroid_px[1] * mm_v
+        if curve is not None:
+            v_mm = curve.lane_v(u_mm, v_mm)  # includes residual skew
+        else:
+            v_mm -= skew_mm * u_mm
         lane, residual = lane_model.nearest_lane(v_mm)
         groups.setdefault(lane, []).append((h, residual))
     return groups
@@ -82,7 +91,9 @@ class NoteAssembly:
         skew_mm = float(ctx.debug.get("lane_skew_mm", 0.0))  # type: ignore[arg-type]
         notes: list[NoteEvent] = []
         ambiguous: list[bool] = []  # per-note: contained an ambiguous hole
-        groups = _group_by_lane(ctx.holes, lane_model, mm_v, mm_u, skew_mm)
+        groups = _group_by_lane(
+            ctx.holes, lane_model, mm_v, mm_u, skew_mm, ctx.lane_curve
+        )
         for lane in sorted(groups):
             members = sorted(groups[lane], key=lambda hr: hr[0].bbox_px[0])
             runs = _build_runs(members, mm_u, bridge_gap_mm)
@@ -145,6 +156,17 @@ class NoteAssembly:
         half = 0.3 * ctx.lane_model.pitch_mm / mm_v
         spans = []
         for n in ctx.notes:
+            if ctx.lane_curve is not None:
+                curve = ctx.lane_curve
+                # Render long notes as short adjacent spans on the original scan.
+                step = max(mm_u, len(curve.u_mm) * mm_u / 256)
+                count = max(1, min(256, ceil(n.length_mm / step)))
+                for i in range(count):
+                    start = n.u_start_mm + i * n.length_mm / count
+                    end = n.u_start_mm + (i + 1) * n.length_mm / count
+                    vc = curve.scan_v((start + end) / 2, n.v_center_mm) / mm_v
+                    spans.append((start / mm_u, vc - half, end / mm_u, vc + half))
+                continue
             vc = n.v_center_mm / mm_v
             spans.append(
                 (

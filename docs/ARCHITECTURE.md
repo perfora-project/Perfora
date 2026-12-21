@@ -47,14 +47,18 @@ perfora/
 
   pipeline/
     context.py           # PipelineContext (intermediate + final results + user overrides)
+    curvature.py         # measured paper edges and scan ↔ lane coordinates
     pipeline.py          # Pipeline orchestrator; default_pipeline()
     session.py           # Session: stepwise run, preview, apply_override, rerun_from, snapshot/restore
     overrides.py         # Overrides + NoteEdit/TextEdit (user corrections; serializable)
     preview.py           # StagePreview, Overlay, rasterize()
+    _pitch.py            # whole-roll pitch and competing harmonics
     progress.py          # ProgressReporter protocol + cooperative cancellation
     stages/
       base.py            # Stage protocol (run + preview + interaction_points)
       preprocess.py      # binarize / denoise / normalize
+      _threshold.py      # global split and automatic choice of method
+      _adaptive.py       # local perforation contrast
       holes.py           # connected-component hole extraction -> Hole list
       lanes.py           # CUSTOM: spacing auto-detection + lane assignment -> LaneModel
       notes.py           # per-lane run merging -> NoteEvent list
@@ -215,6 +219,7 @@ class TextRegion:
 class ReviewReason(enum.Enum):
     LOW_OCR_CONFIDENCE = "low_ocr_confidence"
     DETECTED_NOT_RECOGNIZED = "detected_not_recognized"   # box found, no backend read it
+    AMBIGUOUS_PITCH = "ambiguous_pitch"                   # alternative grid spacing
     AMBIGUOUS_LANE = "ambiguous_lane"                     # hole between two lane centres
     SHORT_OR_NOISY_NOTE = "short_or_noisy_note"
     UNCERTAIN_SCOPE = "uncertain_scope"
@@ -222,16 +227,17 @@ class ReviewReason(enum.Enum):
 @dataclass(frozen=True, slots=True)
 class ReviewItem:
     reason: ReviewReason
-    ref_kind: str                    # "text" | "note"
-    ref_id: int                      # index into the corresponding list
+    ref_kind: str                    # "text" | "note" | "lane_model"
+    ref_id: int                      # list index, or 0 for the lane model
     confidence: float
     message: str
     suggestions: tuple[str, ...] = ()   # e.g. alternative OCR readings
 ```
 
 The review queue is the **explicit hook for a future interactive UI**. The UI
-walks `review_queue`, shows the referenced region (it has the bbox), lets a human
-fix it, and writes back into the model. The core never blocks on review.
+walks `review_queue` and shows the referenced region or the lane grid.
+The lanes preview includes `alternative_pitch_mm` when two spacings are
+plausible. Only the selected fit can add a review. The core never blocks on review.
 
 ### 3.6 Provenance and the document root
 
@@ -286,6 +292,7 @@ class PipelineContext:
     mask: np.ndarray | None = None          # binarized holes
     holes: list[Hole] = field(default_factory=list)
     lane_model: LaneModel | None = None
+    lane_curve: PaperCurve | None = None  # scan ↔ lane map, recomputed with the grid
     notes: list[NoteEvent] = field(default_factory=list)
     texts: list[TextRegion] = field(default_factory=list)
     review: list[ReviewItem] = field(default_factory=list)
@@ -385,7 +392,8 @@ class TextEngine:
     def __init__(self, detector: TextDetector,
                  recognizers: list[TextRecognizer]): ...
     def run(self, image: RollImage, lane_model: LaneModel,
-            notes: list[NoteEvent], config: Config
+            notes: list[NoteEvent], config: Config, *,
+            to_lane_frame: Callable[[BBox], BBox] | None = None
             ) -> tuple[list[TextRegion], list[ReviewItem]]:
         # detect -> for each box: crop, recognize (route by kind), convert px->mm,
         # classify scope (scope.py), associate if TIMELINE (associate.py),
@@ -577,8 +585,9 @@ class Overrides:
     orientation: str | None = None               # "auto" | "as_is" | "rot90" | ...
     binarization_mode: str | None = None         # force "bright_holes" | "dark_holes" | "adaptive"
     # lanes — skip or seed auto-detection
+    lane_curvature: bool | None = None         # None uses Config, False skips the check
     lane_pitch_mm: float | None = None
-    lane_v0_mm: float | None = None
+    lane_v0_mm: float | None = None            # fixed centre of lane 0 at u = 0, in mm
     n_lanes: int | None = None
     # video
     roi_px: tuple[int, int, int, int] | None = None
@@ -596,6 +605,12 @@ auto-detecting corners; `LaneFinding` treats `lane_pitch_mm` as fixed (or a stro
 prior) and skips/narrows the search; `NoteAssembly` applies `note_edits`; the text
 stage applies `text_edits`. Overrides live in the context, so they serialize with
 the session and round-trip.
+
+When an edge correction is accepted, `LaneFinding` stores the row-wise map in
+the pipeline context. Note assignment and text comparisons use the map in
+the forward direction. Lane and note previews use the inverse, so they
+line up with the original holes. A snapshot stores the override and
+recomputes the map on replay.
 
 ### 12.3 Previews — render-agnostic
 
@@ -615,6 +630,10 @@ class StagePreview:
     summary: dict[str, str | float | int]      # short facts for a status line
     def rasterize(self, image: RollImage) -> "np.ndarray": ...   # convenience: bake overlays (OpenCV)
 ```
+
+The preprocess summary records the requested `mode` and the selected
+`threshold_method` (`global` or `adaptive`). Both the mask and the selection
+are invalidated together. A snapshot replays the choice on the source image.
 
 Previews are **data**, so a web UI, a desktop UI, and the terminal consume the
 same thing; `rasterize()` is an optional convenience (it uses OpenCV, already a
@@ -662,6 +681,9 @@ end*. `apply_override` / `invalidate_from` reset the cursor and clear downstream
 results (including the review items those stages produced); `rerun_from` then
 recomputes only what changed. Fixing a lane pitch re-runs lanes → notes → text,
 never the whole image decode — interactive editing stays cheap.
+
+Changing `("lane_model", 0)` in `resolved_reviews` reruns the lane stage and
+its downstream stages. Accepting the grid leaves its confidence unchanged.
 
 ---
 

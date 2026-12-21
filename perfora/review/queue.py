@@ -2,8 +2,8 @@
 
 Routine uncertainty is *data*, not exceptions: low-confidence or boundary
 results become :class:`ReviewItem` entries that a future UI walks and resolves.
-The reference (``ref_kind`` + ``ref_id``) points at a document note or text so
-the UI can render the bbox-bearing region directly.
+The reference (``ref_kind`` + ``ref_id``) points to a document note, a text
+region or the whole grid (``"lane_model"``, 0).
 """
 
 from __future__ import annotations

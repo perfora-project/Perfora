@@ -14,6 +14,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from perfora.pipeline.preview import StagePreview
+from perfora.pipeline.stages._threshold import threshold_mask
 from perfora.pipeline.stages.base import InteractionField
 
 if TYPE_CHECKING:
@@ -54,43 +55,16 @@ def binarize(
 
     Notes
     -----
-    The ``"auto"`` mode applies the *minority rule*: compute a global Otsu
-    threshold; whichever side (bright or dark) occupies **less than half** the
-    pixels is assumed to be the perforations, because holes are always a
-    minority of pixels on a roll image.
+    In ``"auto"`` mode, try a global Otsu split first. If the intensity
+    groups overlap or the minority covers a paper margin on most rows,
+    compare each punch with nearby paper across ``v``. The ``"adaptive"``
+    mode always uses local contrast. Explicit polarities use Otsu.
     """
-    from skimage import filters
-
-    g = np.asarray(gray, dtype=np.float64)
-
-    resolved = mode
-    if resolved == "auto":
-        otsu_thr = float(filters.threshold_otsu(g))  # type: ignore[no-untyped-call]
-        bright_frac = float(np.mean(g > otsu_thr))
-        resolved = "bright_holes" if bright_frac < 0.5 else "dark_holes"
-
-    raw: NDArray[Any]
-    if resolved == "bright_holes":
-        thr = float(filters.threshold_otsu(g))  # type: ignore[no-untyped-call]
-        raw = g > thr
-    elif resolved == "dark_holes":
-        thr = float(filters.threshold_otsu(g))  # type: ignore[no-untyped-call]
-        raw = g < thr
-    elif resolved == "adaptive":
-        global_thr = float(filters.threshold_otsu(g))  # type: ignore[no-untyped-call]
-        bright_frac = float(np.mean(g > global_thr))
-        bright_minority = bright_frac < 0.5
-        local_thr: NDArray[Any] = filters.threshold_sauvola(  # type: ignore[no-untyped-call]
-            g, window_size=25
-        )
-        raw = g > local_thr if bright_minority else g < local_thr
-    else:
-        raise ValueError(f"Unknown binarization mode: {mode!r}")
-
-    # max_size N removes objects with size <= N (i.e. keeps objects with size
-    # >= N+1), so max_size = speckle_min_area_px - 1 mirrors the old
-    # min_size = speckle_min_area_px semantics (keep size >= speckle_min_area_px).
-    return _clean(raw, speckle_min_area_px, opening_kernel_px)
+    return binarize_in_roll(
+        gray, np.ones(gray.shape, dtype=np.bool_), mode,
+        speckle_min_area_px=speckle_min_area_px,
+        opening_kernel_px=opening_kernel_px,
+    )
 
 
 def _clean(
@@ -119,26 +93,30 @@ def binarize_in_roll(
     """Binarize **within** a roll mask: a perforation is a spot that looks like
     the background (the bed seen through the hole).
 
-    The polarity is decided from the roll's own pixels (the perforations are a
-    minority), so this works whether holes are brighter (white bed) or darker
-    (dark backing) than the roll material, and background outside the roll can
-    never be mistaken for a hole.
+    Only pixels inside ``roll_mask`` contribute to the threshold. The
+    ``"auto"`` mode checks separation and the paper margins before trusting
+    the global split. The ``"adaptive"`` mode always compares each candidate
+    with the paper beside it. Pixels outside the roll stay false.
     """
-    from skimage import filters
+    mask, _ = _segment(gray, roll_mask, mode, speckle_min_area_px, opening_kernel_px)
+    return mask
 
-    g = np.asarray(gray, dtype=np.float64)
-    roll_vals = g[roll_mask]
-    if roll_vals.size == 0:
-        return np.zeros(g.shape, dtype=np.bool_)
-    thr = float(filters.threshold_otsu(roll_vals))  # type: ignore[no-untyped-call]
 
-    resolved = mode
-    if resolved in ("auto", "adaptive"):
-        bright_frac = float(np.mean(roll_vals > thr))
-        resolved = "bright_holes" if bright_frac < 0.5 else "dark_holes"
-    raw = (g > thr) if resolved == "bright_holes" else (g < thr)
-    raw = raw & roll_mask
-    return _clean(raw, speckle_min_area_px, opening_kernel_px)
+def _segment(
+    gray: NDArray[Any],
+    roll_mask: NDArray[Any] | None,
+    mode: str,
+    speckle: int,
+    opening: int,
+) -> tuple[NDArray[np.bool_], str]:
+    """Use identical masking and cleanup in the stage and standalone helpers."""
+    paper = (
+        np.asarray(roll_mask, dtype=np.bool_)
+        if roll_mask is not None
+        else np.ones(gray.shape, dtype=np.bool_)
+    )
+    raw, method = threshold_mask(gray, paper, mode)
+    return _clean(raw, speckle, opening) & paper, method
 
 
 class Preprocess:
@@ -152,7 +130,7 @@ class Preprocess:
 
     name: str = "preprocess"
     consumes: ClassVar[tuple[str, ...]] = ("binarization_mode",)
-    produces: ClassVar[tuple[str, ...]] = ("mask",)
+    produces: ClassVar[tuple[str, ...]] = ("mask", "threshold_method")
 
     def run(self, ctx: PipelineContext) -> None:
         """Compute the perforation mask and store it in ``ctx.mask``.
@@ -164,22 +142,13 @@ class Preprocess:
             ``ctx.mask`` is written as a ``bool`` array.
         """
         mode = ctx.overrides.binarization_mode or ctx.config.binarization_mode
-        roll_mask = ctx.image.roll_mask
-        if roll_mask is not None:
-            ctx.mask = binarize_in_roll(
-                ctx.image.gray,
-                np.asarray(roll_mask, dtype=np.bool_),
-                mode,
-                speckle_min_area_px=ctx.config.speckle_min_area_px,
-                opening_kernel_px=ctx.config.opening_kernel_px,
-            )
-        else:
-            ctx.mask = binarize(
-                ctx.image.gray,
-                mode,
-                speckle_min_area_px=ctx.config.speckle_min_area_px,
-                opening_kernel_px=ctx.config.opening_kernel_px,
-            )
+        ctx.mask, ctx.threshold_method = _segment(
+            ctx.image.gray,
+            ctx.image.roll_mask,
+            mode,
+            ctx.config.speckle_min_area_px,
+            ctx.config.opening_kernel_px,
+        )
 
     def preview(self, ctx: PipelineContext) -> StagePreview:
         """Return a preview summarising the mask.
@@ -193,7 +162,8 @@ class Preprocess:
         -------
         StagePreview
             Base is ``"mask"``; summary carries ``hole_fraction`` (fraction of
-            ``True`` pixels) and the resolved ``mode`` string.
+            ``True`` pixels), the requested ``mode`` and the ``threshold_method``
+            used (``"global"`` or ``"adaptive"``).
         """
         mode = ctx.overrides.binarization_mode or ctx.config.binarization_mode
         hole_frac: float = (
@@ -202,7 +172,11 @@ class Preprocess:
         return StagePreview(
             base="mask",
             overlays=(),
-            summary={"hole_fraction": round(hole_frac, 4), "mode": mode},
+            summary={
+                "hole_fraction": round(hole_frac, 4),
+                "mode": mode,
+                "threshold_method": ctx.threshold_method or "pending",
+            },
         )
 
     def interaction_points(self, ctx: PipelineContext) -> list[InteractionField]:

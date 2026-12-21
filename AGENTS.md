@@ -162,7 +162,8 @@ documentation is not a follow-up. A change is not finished until:
    - `docs/glossary.md` (plain-language definitions, `{glossary}` directive) and
      `docs/output.md` (field-by-field walkthrough of `.perfora.json`) are the
      non-technical entry points — a new output field or review reason must be
-     added there too.
+     added there too. Reviews reference a note or text by list index, or the
+     single lane model by `("lane_model", 0)`.
    - Verify it still builds **warning-free**, because CI and Read the Docs treat
      warnings as errors:
      `uv run sphinx-build -b html -W docs docs/_build/html`.

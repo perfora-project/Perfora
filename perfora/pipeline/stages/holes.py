@@ -115,29 +115,39 @@ def _watershed_labels(
 ) -> NDArray[np.int_]:
     """Split touching perforations with a distance-transform watershed.
 
-    Peaks of the Euclidean distance transform (kept at least ``min_distance`` px
-    apart) seed a watershed on ``-distance``, so blobs that merged in the binary
-    mask are cut at their necks. Falls back to plain connected-component
-    labelling when the mask is empty or no peaks are found.
+    A connected flat maximum along a slot is a single seed. Apply the
+    separation distance within each component so a larger neighbour cannot
+    suppress a small punch. Treat the area beyond the image as background.
     """
     from scipy import ndimage as ndi
     from skimage.feature import peak_local_max
-    from skimage.measure import label
+    from skimage.morphology import local_maxima
     from skimage.segmentation import watershed
 
     if not mask.any():
         return np.zeros(mask.shape, dtype=np.int_)
-    distance = ndi.distance_transform_edt(mask)
+    # Keep the border through peak detection. A slot filling a narrow
+    # crop can otherwise look like a constant image with no maxima.
+    padded = np.pad(mask, 1)
+    distance = ndi.distance_transform_edt(padded)
+    components, _ = ndi.label(padded)
     coords = peak_local_max(  # type: ignore[no-untyped-call]
-        distance, min_distance=max(1, int(min_distance)), labels=mask
+        distance,
+        min_distance=max(1, int(min_distance)),
+        labels=components,
+        exclude_border=False,
     )
-    if len(coords) == 0:
-        return np.asarray(label(mask), dtype=np.int_)  # type: ignore[no-untyped-call]
-    peak_mask = np.zeros(distance.shape, dtype=bool)
-    peak_mask[tuple(coords.T)] = True
-    markers = label(peak_mask)  # type: ignore[no-untyped-call]
-    result = watershed(-distance, markers, mask=mask)  # type: ignore[no-untyped-call]
-    return np.asarray(result, dtype=np.int_)
+    # A long, uniform slot has a ridge of equal peaks. Spaced samples
+    # of that same ridge must all grow the same watershed basin.
+    # Check the *whole* plateau. A thin connecting strip is flat locally
+    # but touches higher distances at its ends, so it cannot seed a hole.
+    maxima = local_maxima(distance, connectivity=1)  # type: ignore[no-untyped-call]
+    ridges, _ = ndi.label(maxima)
+    markers = np.zeros_like(components)
+    seeds = tuple(coords.T)
+    markers[seeds] = ridges[seeds]
+    result = watershed(-distance, markers, mask=padded)  # type: ignore[no-untyped-call]
+    return np.asarray(result[1:-1, 1:-1], dtype=np.int_)
 
 
 class HoleExtraction:

@@ -166,8 +166,10 @@ def estimate_pitch(
 
     The two estimators each propose a pitch; the candidate whose comb best
     *covers* the profile's peaks is chosen (this rejects octave errors, where one
-    estimator latches onto ``2 * pitch``). When the estimators already agree
-    within ``agree_tol`` the result is high-confidence.
+    estimator latches onto ``2 * pitch``). For a two-to-one disagreement,
+    compare how tightly the peak phases cluster at each candidate period.
+    When the estimators already agree within ``agree_tol`` the result is
+    high-confidence.
 
     Returns
     -------
@@ -201,9 +203,18 @@ def estimate_pitch(
     # to the smaller pitch, which is the fundamental.
     min_cand = min(p for p, _ in candidates)
     peaks = detect_peaks(d, min_distance=0.6 * min_cand)
-    scored = [
-        (peak_coverage(peaks, p), -p, p, label) for p, label in candidates
-    ]
+    longest = max(p for p, _ in candidates)
+    octave = len(candidates) == 2 and abs(longest / (2 * min_cand) - 1) <= agree_tol
+
+    def score(pitch: float) -> float:
+        if octave and peaks.size:
+            # At twice the spacing, alternating peaks have opposite phases.
+            # Their mean direction can put both groups just inside the
+            # quarter-period tolerance. The magnitude detects cancellation.
+            return float(abs(np.exp(2j * np.pi * peaks / pitch).mean()))
+        return peak_coverage(peaks, pitch)
+
+    scored = [(score(p), -p, p, label) for p, label in candidates]
     scored.sort(reverse=True)
     best_cov, _negp, best_pitch, best_label = scored[0]
     method = best_label if len(candidates) == 1 else "comb-fit"

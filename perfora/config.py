@@ -39,8 +39,10 @@ class Config:
     max_image_px: int = 32000
 
     # -- Preprocess / binarization (§2) ----------------------------------- #
-    #: Hole polarity: ``"auto"``, ``"bright_holes"``, ``"dark_holes"`` or
-    #: ``"adaptive"``. A perforation is the brightness minority within the roll.
+    #: ``"auto"`` checks the global split and paper margins, falling back
+    #: to local contrast for poor separation or implausible margins.
+    #: ``"bright_holes"`` and ``"dark_holes"`` force the polarity.
+    #: ``"adaptive"`` compares holes with nearby paper in uneven lighting.
     binarization_mode: str = "auto"
     #: Connected components smaller than this (px) are removed as speckle.
     speckle_min_area_px: int = 9
@@ -54,28 +56,24 @@ class Config:
     max_hole_area_mm2: float = 200.0
     #: Minimum region solidity; rejects torn edges and text strokes.
     min_solidity: float = 0.7
-    #: Split touching perforations with a distance-transform watershed. Off by
-    #: default; best for round holes that merge side-by-side, and can over-split
-    #: long slot-shaped perforations, so leave off for slot rolls.
+    #: Split touching perforations by watershed. Off by default. A flat
+    #: ridge along a slot counts as one seed. Uneven slots can still split.
     hole_split_watershed: bool = False
-    #: Minimum separation (px) between hole centres for the watershed peak
-    #: detection — roughly the smallest hole spacing you want resolved.
+    #: Minimum separation (px) between watershed peaks within a component.
+    #: Separate components keep their own seeds.
     hole_split_min_distance_px: int = 4
 
     # -- Lane finding (§4) ------------------------------------------------ #
-    #: Known number of lanes (keyboard keys). ``0`` means auto-detect the count
-    #: from the holes. When set to a positive value it is treated as ground
-    #: truth: the count is forced to exactly this many and that many equally-
-    #: spaced lanes are anchored between the outermost used lanes (lane 0 through
-    #: the leftmost hole, lane N-1 through the rightmost), so the grid spans every
-    #: hole end-to-end instead of a locally-measured pitch drifting off the far
-    #: edge.
+    #: Known number of lanes (keyboard keys). ``0`` auto-detects the count
+    #: through the last used lane. A positive count fixes the grid size.
+    #: By itself it spans the outermost used lanes. A session can also set
+    #: ``lane_v0_mm`` to keep lane 0 fixed even when edge lanes are silent.
     n_lanes: int = 0
     #: Gaussian smoothing (px) of the cross-axis hole-density profile.
     density_sigma_px: float = 1.5
-    #: Smallest lane pitch (px) the autocorrelation search will consider.
+    #: Smallest lane pitch (px) for the centroid and autocorrelation searches.
     min_pitch_px: int = 3
-    #: Largest lane pitch (px) the autocorrelation search will consider.
+    #: Largest lane pitch (px) for the centroid and autocorrelation searches.
     max_pitch_px: int = 200
     #: FFT bins below this are zeroed when estimating the pitch frequency.
     min_freq_bin: int = 2
@@ -130,6 +128,11 @@ class Config:
     #: A text box within this distance (mm) of a band boundary is flagged
     #: ``uncertain_scope``.
     scope_edge_mm: float = 2.0
+
+    # -- Lane curvature (§4.4) -------------------------------------------- #
+    #: Try correcting lane positions from the two paper edges. Enabled by
+    #: default. The correction must improve alignment on held-out bands.
+    lane_curvature: bool = True
 
     def to_params(self) -> dict[str, float | int | str | bool]:
         """Return all fields as a flat dict.

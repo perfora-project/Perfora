@@ -39,9 +39,10 @@ class LaneModel:
     n_lanes : int
         Number of lanes spanning the play area.
     confidence : float
-        How clean/periodic the model is, in ``[0, 1]``.
+        Grid consistency in ``[0, 1]``. Capped at 0.5 for ambiguous spacing.
     method : str
-        Which estimator produced it: ``"autocorr"``, ``"fft"`` or ``"comb-fit"``.
+        Estimator name, or ``"fixed-count"`` or ``"override"`` for a supplied
+        count or pitch.
     """
 
     pitch_mm: float
@@ -179,6 +180,7 @@ class ReviewReason(enum.Enum):
 
     LOW_OCR_CONFIDENCE = "low_ocr_confidence"
     DETECTED_NOT_RECOGNIZED = "detected_not_recognized"  # box found, none read it
+    AMBIGUOUS_PITCH = "ambiguous_pitch"
     AMBIGUOUS_LANE = "ambiguous_lane"  # hole between two lane centres
     SHORT_OR_NOISY_NOTE = "short_or_noisy_note"
     UNCERTAIN_SCOPE = "uncertain_scope"
@@ -193,9 +195,9 @@ class ReviewItem:
     reason : ReviewReason
         Why it needs review.
     ref_kind : str
-        ``"text"`` or ``"note"`` — which list ``ref_id`` indexes.
+        ``"text"``, ``"note"`` or ``"lane_model"`` for the whole grid.
     ref_id : int
-        Index into ``RollDocument.texts`` or ``RollDocument.notes``.
+        Index into ``RollDocument.texts`` or ``RollDocument.notes``, or 0 for the grid.
     confidence : float
         The confidence that triggered the item, in ``[0, 1]``.
     message : str

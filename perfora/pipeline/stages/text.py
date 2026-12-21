@@ -14,10 +14,10 @@ from perfora.model.document import TextKind, TextRegion, TextScope
 from perfora.model.geometry import BBox
 from perfora.pipeline.preview import Overlay, StagePreview
 from perfora.pipeline.stages.base import InteractionField
+from perfora.text.associate import associate
 
 if TYPE_CHECKING:
     from perfora.pipeline.context import PipelineContext
-    from perfora.pipeline.overrides import TextEdit
     from perfora.text.engine import TextEngine
 
 __all__ = ["TextStage"]
@@ -45,11 +45,11 @@ class TextStage:
         if ctx.lane_model is None:
             return
         engine = self._get_engine()
+        options = {"to_lane_frame": ctx.lane_curve.lane_box} if ctx.lane_curve else {}
         texts, reviews = engine.run(
-            ctx.image, ctx.lane_model, ctx.notes, ctx.config
+            ctx.image, ctx.lane_model, ctx.notes, ctx.config, **options
         )
-        texts = _apply_text_edits(texts, ctx.overrides.text_edits)
-        ctx.texts = texts
+        ctx.texts = _apply_text_edits(texts, ctx) if ctx.overrides.text_edits else texts
         ctx.review.extend(reviews)
 
     # -- preview / interaction ------------------------------------------- #
@@ -94,11 +94,11 @@ class TextStage:
 
 
 def _apply_text_edits(
-    texts: list[TextRegion], edits: list[TextEdit]
+    texts: list[TextRegion], ctx: PipelineContext
 ) -> list[TextRegion]:
     """Apply set_text/set_scope/set_kind/add/remove edits, return the new list."""
     result: list[TextRegion | None] = list(texts)
-    for e in edits:
+    for e in ctx.overrides.text_edits:
         if e.op == "add":
             bbox = BBox(*e.bbox_mm) if e.bbox_mm is not None else BBox(0, 0, 0, 0)
             result.append(
@@ -128,4 +128,17 @@ def _apply_text_edits(
             result[e.ref_id] = dataclasses.replace(old, scope=TextScope(e.scope))
         elif e.op == "set_kind" and e.kind is not None:
             result[e.ref_id] = dataclasses.replace(old, kind=TextKind(e.kind))
+
+    # Only new boxes and scope changes need fresh links. Use the same
+    # coordinates as detection, keeping the scan box for display and export.
+    for i, region in enumerate(result):
+        if region is None or (i < len(texts) and region.scope == texts[i].scope):
+            continue
+        links: tuple[int, ...] = ()
+        if region.scope == TextScope.TIMELINE:
+            box = region.bbox_mm
+            if ctx.lane_curve is not None:
+                box = ctx.lane_curve.lane_box(box)
+            links = associate(box, ctx.notes, ctx.config)
+        result[i] = dataclasses.replace(region, associated_note_ids=links)
     return [t for t in result if t is not None]

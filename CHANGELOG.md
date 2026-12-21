@@ -7,6 +7,48 @@ pre-1.0, the public API may still change between minor versions.
 
 ## [Unreleased]
 
+### Fixed
+
+- Automatic perforation detection now checks the global threshold against
+  the paper margins and uses local contrast when the split is unreliable.
+  It also checks for a second group of fainter punches. Global modes
+  keep each histogram bin intact. The preprocess preview reports
+  `threshold_method`. Replaying a session can change its mask and notes.
+- Optional watershed splitting keeps separate punches near the crop edge
+  and counts a flat ridge along a long slot as one seed. A thin bridge
+  between two slots no longer seeds a third region.
+
+- The fallback pitch estimator could double the spacing on a noisy profile
+  when the peaks fell just inside the tolerance on both sides of a line.
+  It now checks whether alternating peaks cancel at the longer period.
+
+- Automatic lane finding could choose half the spacing and skip every
+  other lane, or miss short punches between long ones. It now checks the
+  spacing across the roll. When two spacings still look plausible, the
+  `lanes` preview shows the alternative and a single `ambiguous_pitch`
+  review points to the grid. Older readers that only recognise the
+  previous review reasons can't read files containing this new reason.
+
+- Automatic cropping uses the full range of colour distances and applies
+  Otsu's threshold in the same bins used to compute it. It follows gradual
+  shading on the paper while excluding sharp scanner rims, which could
+  throw off `--physical-width-mm`.
+- Video registration could darken the reconstructed strip or report motion
+  on a paused roll. Phase correlation now uses separate buffers with
+  even dimensions. The sampler and optical-flow fallback read the original
+  frames.
+- A session now keeps `lane_v0_mm` at the supplied position, including
+  `0.0`, when the first lanes are silent. With a known count it also checks
+  whether the last visible lane is really the last lane before fitting the
+  spacing to it. Replaying an older snapshot with an explicit origin can
+  change lane numbers. Saved roll documents are unchanged.
+- `binarization_mode="adaptive"` now compares perforations with nearby
+  paper for both bright and dark holes. Previously a detected roll outline
+  caused this mode to use a single global threshold. Without an outline it
+  could classify blank paper as holes. The default is still `"auto"`.
+- Adding a timeline box or changing its scope on a curved roll now uses the
+  same lane coordinates as the text detector when linking it to notes.
+
 ### Changed
 
 - **`CLAUDE.md` is now `AGENTS.md`.** The project contract is tool-agnostic, so
@@ -21,6 +63,10 @@ pre-1.0, the public API may still change between minor versions.
 
 ### Added
 
+- The lane finder can follow rolls that bend sideways when both paper edges
+  are visible. It checks the fit on separate sections of the roll. Lane and
+  note previews follow the bend, and text stays linked to the nearby lanes.
+  Set `lane_curvature=False` in `Config` or a session to turn the check off.
 - **Pull-request workflow.** All work now reaches `main` through a pull request;
   `scripts/install-git-hooks.sh` installs a `pre-push` hook that refuses direct
   pushes to `main` (with a documented single-push override). GitHub's own branch

@@ -46,20 +46,51 @@ def background_color(bgr: NDArray[Any], frac: float = 0.02) -> NDArray[np.float6
 
 
 def foreground_mask(
-    bgr: NDArray[Any], bg: NDArray[np.float64], min_dist: float = 18.0
+    bgr: NDArray[Any],
+    bg: NDArray[np.float64],
+    min_dist: float = 18.0,
+    *,
+    follow_shading: bool = False,
 ) -> NDArray[np.bool_]:
     """Boolean mask of pixels that differ from the background colour ``bg``.
 
-    The threshold is Otsu on the colour-distance image, floored at ``min_dist``
-    so a near-uniform image does not produce a noise mask.
+    Otsu separates bins of Euclidean BGR distance. The original distance
+    must also exceed ``min_dist`` to reject near-background noise.
+    For cropping, ``follow_shading=True`` extends the foreground across
+    gradual changes in brightness connected to the paper. The default
+    returns the unmodified threshold mask.
     """
     img = bgr if bgr.ndim == 3 else cv2.cvtColor(bgr, cv2.COLOR_GRAY2BGR)
     dist = np.linalg.norm(img.astype(np.float32) - bg, axis=2)
-    otsu, _ = cv2.threshold(
-        dist.astype(np.uint8), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
+    above_min = dist > min_dist
+
+    # Even 8-bit colours can be 255 * sqrt(3) apart. Keep unit bins unless
+    # a higher-depth scan exceeds OpenCV's 16-bit range for Otsu.
+    limit = np.iinfo(np.uint16).max
+    peak = dist.max()
+    scale = limit / peak if peak > limit else 1.0
+    if scale < 1.0:
+        dist *= scale
+    bins = dist.astype(np.uint16)
+    del dist
+
+    # Use OpenCV's mask so the comparison uses the same bins as the histogram.
+    threshold, foreground = cv2.threshold(
+        bins, 0, 1, cv2.THRESH_BINARY | cv2.THRESH_OTSU
     )
-    thr = max(min_dist, float(otsu))
-    return np.asarray(dist > thr, dtype=np.bool_)
+    mask = np.asarray(np.logical_and(foreground, above_min), dtype=np.bool_)
+    if follow_shading and threshold > min_dist * scale:
+        # A global split can cut through the dim side of the paper. Grow
+        # only along smooth paths, so a sharp scanner rim stops the search.
+        kernel = np.ones((3, 3), dtype=np.uint8)
+        span = cv2.morphologyEx(bins, cv2.MORPH_GRADIENT, kernel)
+        smooth = above_min & (span <= min(2 * min_dist * scale, threshold / 4))
+        extra = ndimage.binary_propagation(mask & smooth, mask=smooth) & ~mask
+        if extra.any():
+            # The 3x3 gradient stops one pixel short of the edge.
+            edge = cv2.dilate(extra.astype(np.uint8), kernel)
+            mask |= above_min & (edge != 0)
+    return mask
 
 
 def largest_filled_region(mask: NDArray[np.bool_]) -> NDArray[np.bool_]:
